@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Milton PI — Dashboard</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:        #0a0e1a;
+      --surface:   #111827;
+      --surface2:  #1a2235;
+      --border:    rgba(99,179,237,.12);
+      --accent:    #3b82f6;
+      --accent2:   #8b5cf6;
+      --accent3:   #06b6d4;
+      --green:     #10b981;
+      --amber:     #f59e0b;
+      --rose:      #f43f5e;
+      --text:      #f1f5f9;
+      --muted:     #64748b;
+      --radius:    14px;
+    }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+
+    /* ── TOP BAR ─────────────────────────────────────── */
+    header {
+      position: sticky; top: 0; z-index: 100;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 2rem;
+      height: 64px;
+      background: rgba(10,14,26,.85);
+      backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border);
+    }
+    .logo { display: flex; align-items: center; gap: .7rem; }
+    .logo-icon {
+      width: 36px; height: 36px; border-radius: 10px;
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      display: flex; align-items: center; justify-content: center;
+      font-size: 18px; font-weight: 800; color: #fff;
+    }
+    .logo-text { font-size: 1.05rem; font-weight: 700; letter-spacing: -.3px; }
+    .logo-text span { color: var(--accent); }
+
+    .status-pill {
+      display: flex; align-items: center; gap: .5rem;
+      padding: .35rem .85rem; border-radius: 20px;
+      background: rgba(16,185,129,.12);
+      border: 1px solid rgba(16,185,129,.25);
+      font-size: .75rem; font-weight: 500; color: var(--green);
+    }
+    .status-dot {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: var(--green);
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0%,100%{ opacity:1; transform:scale(1); }
+      50%    { opacity:.5; transform:scale(1.4); }
+    }
+
+    /* ── NAV TABS ────────────────────────────────────── */
+    nav {
+      display: flex; gap: .25rem;
+      padding: .75rem 2rem;
+      border-bottom: 1px solid var(--border);
+      overflow-x: auto; scrollbar-width: none;
+    }
+    nav::-webkit-scrollbar { display: none; }
+    .tab {
+      padding: .45rem 1.1rem; border-radius: 8px;
+      border: none; cursor: pointer;
+      font-family: inherit; font-size: .82rem; font-weight: 500;
+      color: var(--muted); background: transparent;
+      transition: all .2s; white-space: nowrap;
+    }
+    .tab:hover { color: var(--text); background: var(--surface2); }
+    .tab.active {
+      color: var(--accent);
+      background: rgba(59,130,246,.12);
+      border: 1px solid rgba(59,130,246,.25);
+    }
+
+    /* ── MAIN ────────────────────────────────────────── */
+    main { padding: 2rem; max-width: 1400px; margin: 0 auto; }
+
+    .section { display: none; }
+    .section.active { display: block; animation: fadeUp .35s ease; }
+    @keyframes fadeUp {
+      from { opacity:0; transform:translateY(14px); }
+      to   { opacity:1; transform:translateY(0); }
+    }
+
+    /* ── STAT CARDS ──────────────────────────────────── */
+    .cards-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+      gap: 1rem; margin-bottom: 2rem;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.25rem 1.4rem;
+      transition: transform .2s, box-shadow .2s;
+      cursor: default;
+    }
+    .card:hover {
+      transform: translateY(-3px);
+      box-shadow: 0 8px 30px rgba(0,0,0,.4);
+      border-color: rgba(99,179,237,.25);
+    }
+    .card-label {
+      font-size: .72rem; font-weight: 600; letter-spacing: .06em;
+      text-transform: uppercase; color: var(--muted);
+      margin-bottom: .55rem;
+    }
+    .card-value {
+      font-size: 2rem; font-weight: 800;
+      background: linear-gradient(135deg, var(--accent), var(--accent3));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+    .card-sub { font-size: .72rem; color: var(--muted); margin-top: .25rem; }
+
+    /* ── PANELS ──────────────────────────────────────── */
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden; margin-bottom: 1.5rem;
+    }
+    .panel-head {
+      padding: 1rem 1.5rem;
+      border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .panel-title {
+      font-size: .9rem; font-weight: 600;
+      display: flex; align-items: center; gap: .5rem;
+    }
+    .panel-title .dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--accent);
+    }
+    .panel-body { padding: 1.5rem; }
+
+    /* ── TABLE ───────────────────────────────────────── */
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+    th {
+      text-align: left; padding: .6rem 1rem;
+      font-size: .7rem; font-weight: 600; letter-spacing: .06em;
+      text-transform: uppercase; color: var(--muted);
+      border-bottom: 1px solid var(--border);
+    }
+    td { padding: .7rem 1rem; border-bottom: 1px solid rgba(255,255,255,.04); }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: var(--surface2); }
+
+    .badge {
+      display: inline-block;
+      padding: .18rem .6rem; border-radius: 6px;
+      font-size: .7rem; font-weight: 600; white-space: nowrap;
+    }
+    .badge-blue   { background:rgba(59,130,246,.15);  color:#93c5fd; }
+    .badge-green  { background:rgba(16,185,129,.15);  color:#6ee7b7; }
+    .badge-violet { background:rgba(139,92,246,.15);  color:#c4b5fd; }
+    .badge-cyan   { background:rgba(6,182,212,.15);   color:#67e8f9; }
+    .badge-amber  { background:rgba(245,158,11,.15);  color:#fcd34d; }
+    .badge-rose   { background:rgba(244,63,94,.15);   color:#fda4af; }
+
+    /* ── CHART CONTAINER ─────────────────────────────── */
+    .chart-box { position: relative; height: 280px; }
+
+    /* ── TWO-COL GRID ────────────────────────────────── */
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
+    @media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
+
+    /* ── BAR ─────────────────────────────────────────── */
+    .bar-row {
+      display: flex; align-items: center; gap: .75rem;
+      margin-bottom: .65rem;
+    }
+    .bar-label { font-size: .78rem; color: var(--muted); min-width: 120px; text-align: right; }
+    .bar-track {
+      flex: 1; height: 10px; border-radius: 5px;
+      background: rgba(255,255,255,.06);
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%; border-radius: 5px;
+      background: linear-gradient(90deg, var(--accent), var(--accent3));
+      transition: width .8s cubic-bezier(.4,0,.2,1);
+    }
+    .bar-val { font-size: .78rem; font-weight: 600; min-width: 40px; }
+
+    /* ── LOADING ─────────────────────────────────────── */
+    .loading {
+      display: flex; align-items: center; justify-content: center;
+      padding: 3rem; color: var(--muted); font-size: .85rem; gap: .6rem;
+    }
+    .spinner {
+      width: 20px; height: 20px; border-radius: 50%;
+      border: 2px solid var(--border);
+      border-top-color: var(--accent);
+      animation: spin .7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── FOOTER ──────────────────────────────────────── */
+    footer {
+      text-align: center; padding: 2rem;
+      color: var(--muted); font-size: .75rem;
+      border-top: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <div class="logo-icon">M</div>
+    <div class="logo-text"><span>Milton</span> PI — Dashboard</div>
+  </div>
+  <div class="status-pill">
+    <div class="status-dot"></div>
+    PostgreSQL Conectado
+  </div>
+</header>
+
+<nav>
+  <button class="tab active" data-tab="overview" onclick="switchTab(this,'overview')">Visao Geral</button>
+  <button class="tab" data-tab="market"   onclick="switchTab(this,'market')">Market Share</button>
+  <button class="tab" data-tab="planos"   onclick="switchTab(this,'planos')">Planos</button>
+  <button class="tab" data-tab="operadoras" onclick="switchTab(this,'operadoras')">Operadoras</button>
+  <button class="tab" data-tab="saude"    onclick="switchTab(this,'saude')">Perfil de Saude</button>
+  <button class="tab" data-tab="historico" onclick="switchTab(this,'historico')">Historico</button>
+</nav>
+
+<main>
+
+  <!-- ════ VISAO GERAL ════════════════════════════════ -->
+  <section id="overview" class="section active">
+    <div id="cards-grid" class="cards-grid">
+      <div class="loading"><div class="spinner"></div> Carregando...</div>
+    </div>
+
+    <div class="two-col">
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title"><span class="dot"></span> Registros por Tabela</div>
+        </div>
+        <div class="panel-body">
+          <div id="bars-container"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title"><span class="dot" style="background:var(--accent2)"></span> Distribuicao de Registros</div>
+        </div>
+        <div class="panel-body">
+          <div class="chart-box">
+            <canvas id="doughnut-chart"></canvas>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ════ MARKET SHARE ═══════════════════════════════ -->
+  <section id="market" class="section">
+    <div class="panel" style="margin-bottom:1.5rem">
+      <div class="panel-head">
+        <div class="panel-title"><span class="dot" style="background:var(--green)"></span> Top Beneficiarios por Operadora / Municipio</div>
+      </div>
+      <div class="panel-body">
+        <div class="chart-box" style="height:320px">
+          <canvas id="market-bar-chart"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title"><span class="dot"></span> Dados Completos de Market Share</div>
+      </div>
+      <div class="panel-body table-wrap">
+        <div id="market-table"><div class="loading"><div class="spinner"></div></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ════ PLANOS ═════════════════════════════════════ -->
+  <section id="planos" class="section">
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title"><span class="dot" style="background:var(--accent2)"></span> Planos de Saude Ativos</div>
+      </div>
+      <div class="panel-body table-wrap">
+        <div id="planos-table"><div class="loading"><div class="spinner"></div></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ════ OPERADORAS ══════════════════════════════════ -->
+  <section id="operadoras" class="section">
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title"><span class="dot" style="background:var(--cyan)"></span> Operadoras Cadastradas</div>
+      </div>
+      <div class="panel-body table-wrap">
+        <div id="operadoras-table"><div class="loading"><div class="spinner"></div></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ════ PERFIL DE SAUDE ════════════════════════════ -->
+  <section id="saude" class="section">
+    <div class="two-col" style="margin-bottom:1.5rem">
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title"><span class="dot" style="background:var(--green)"></span> IDH por Municipio</div>
+        </div>
+        <div class="panel-body">
+          <div class="chart-box"><canvas id="idh-chart"></canvas></div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title"><span class="dot" style="background:var(--amber)"></span> Cobertura de Plano (%)</div>
+        </div>
+        <div class="panel-body">
+          <div class="chart-box"><canvas id="cobertura-chart"></canvas></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title"><span class="dot"></span> Indicadores Socioeconomicos</div>
+      </div>
+      <div class="panel-body table-wrap">
+        <div id="saude-table"><div class="loading"><div class="spinner"></div></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ════ HISTORICO ══════════════════════════════════ -->
+  <section id="historico" class="section">
+    <div class="panel">
+      <div class="panel-head">
+        <div class="panel-title"><span class="dot" style="background:var(--rose)"></span> Historico de Buscas Recentes</div>
+      </div>
+      <div class="panel-body table-wrap">
+        <div id="historico-table"><div class="loading"><div class="spinner"></div></div></div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer>Milton PI API &mdash; Prototipo Modelo Fisico PostgreSQL &mdash; 2026</footer>
+
+<script>
+const API = "http://localhost:5001/api";
+
+/* ── Paleta de cores ──────────────────────────────────────── */
+const PALETTE = [
+  "#3b82f6","#8b5cf6","#06b6d4","#10b981",
+  "#f59e0b","#f43f5e","#a78bfa","#34d399",
+  "#fbbf24","#60a5fa","#f472b6","#4ade80",
+  "#38bdf8","#fb923c","#e879f9"
+];
+
+/* ── Helpers ──────────────────────────────────────────────── */
+const fmt = n => n == null ? "—" : Number(n).toLocaleString("pt-BR");
+const fmtPct = n => n == null ? "—" : `${Number(n).toFixed(1)}%`;
+const fmtCur = n => n == null ? "—" : `R$ ${Number(n).toLocaleString("pt-BR",{minimumFractionDigits:2})}`;
+
+function badge(text, color="blue") {
+  return `<span class="badge badge-${color}">${text}</span>`;
+}
+
+function badgeType(tipo) {
+  const map = {
+    individual:           ["Ind","blue"],
+    coletivo_empresarial: ["Col Emp","violet"],
+    coletivo_adesao:      ["Col Ades","cyan"],
+  };
+  const [label, color] = map[tipo] || [tipo,"amber"];
+  return badge(label, color);
+}
+
+function badgeSeg(seg) {
+  const map = {
+    ambulatorial: ["Amb","green"],
+    hospitalar:   ["Hosp","blue"],
+    odontologico: ["Odonto","violet"],
+    referencia:   ["Ref","amber"],
+  };
+  const [label, color] = map[seg] || [seg,"cyan"];
+  return badge(label, color);
+}
+
+function buildTable(rows, cols) {
+  if (!rows.length) return "<p style='color:var(--muted);padding:1rem'>Sem dados.</p>";
+  const head = cols.map(c => `<th>${c.label}</th>`).join("");
+  const body = rows.map(r =>
+    `<tr>${cols.map(c => `<td>${c.render ? c.render(r[c.key], r) : (r[c.key] ?? "—")}</td>`).join("")}</tr>`
+  ).join("");
+  return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
+/* ── Tabs ─────────────────────────────────────────────────── */
+const loaded = {};
+function switchTab(el, tab) {
+  document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+  document.querySelectorAll(".section").forEach(s => s.classList.remove("active"));
+  el.classList.add("active");
+  document.getElementById(tab).classList.add("active");
+  if (!loaded[tab]) { loadTab(tab); loaded[tab] = true; }
+}
+
+/* ── Loader dispatcher ────────────────────────────────────── */
+function loadTab(tab) {
+  switch(tab) {
+    case "overview":   loadOverview();   break;
+    case "market":     loadMarket();     break;
+    case "planos":     loadPlanos();     break;
+    case "operadoras": loadOperadoras(); break;
+    case "saude":      loadSaude();      break;
+    case "historico":  loadHistorico();  break;
+  }
+}
+
+/* ══ OVERVIEW ════════════════════════════════════════════════ */
+let doughnutChart;
+async function loadOverview() {
+  const stats = await fetch(`${API}/stats`).then(r => r.json());
+  const grid  = document.getElementById("cards-grid");
+  const bars  = document.getElementById("bars-container");
+
+  /* KPI cards — só as principais */
+  const highlights = ["produto_saude","operadora","municipio","usuario",
+                      "market_share","historico_busca_recomendacao"];
+  const labels = {
+    produto_saude: "Planos", operadora: "Operadoras",
+    municipio: "Municipios", usuario: "Usuarios",
+    market_share: "Market Share", historico_busca_recomendacao: "Buscas"
+  };
+  const total  = stats.reduce((s, r) => s + Number(r.linhas), 0);
+
+  grid.innerHTML = stats
+    .filter(r => highlights.includes(r.tabela))
+    .map(r => `
+      <div class="card">
+        <div class="card-label">${labels[r.tabela] || r.tabela}</div>
+        <div class="card-value">${fmt(r.linhas)}</div>
+        <div class="card-sub">registros</div>
+      </div>
+    `).join("") +
+    `<div class="card">
+      <div class="card-label">Total Geral</div>
+      <div class="card-value">${fmt(total)}</div>
+      <div class="card-sub">em 14 tabelas</div>
+    </div>`;
+
+  /* Barras horizontais */
+  const max = Math.max(...stats.map(r => Number(r.linhas)));
+  bars.innerHTML = stats.map(r => `
+    <div class="bar-row">
+      <div class="bar-label">${r.tabela.replace(/_/g," ")}</div>
+      <div class="bar-track">
+        <div class="bar-fill" style="width:${(Number(r.linhas)/max*100).toFixed(1)}%"></div>
+      </div>
+      <div class="bar-val">${fmt(r.linhas)}</div>
+    </div>
+  `).join("");
+
+  /* Doughnut */
+  const ctx = document.getElementById("doughnut-chart").getContext("2d");
+  if (doughnutChart) doughnutChart.destroy();
+  doughnutChart = new Chart(ctx, {
+    type: "doughnut",
+    data: {
+      labels: stats.map(r => r.tabela.replace(/_/g," ")),
+      datasets:[{ data: stats.map(r => Number(r.linhas)), backgroundColor: PALETTE, borderWidth: 0 }]
+    },
+    options:{
+      responsive:true, maintainAspectRatio:false, cutout:"68%",
+      plugins:{ legend:{ position:"right", labels:{ color:"#94a3b8", font:{size:11}, boxWidth:12 } } }
+    }
+  });
+}
+
+/* ══ MARKET SHARE ════════════════════════════════════════════ */
+let marketChart;
+async function loadMarket() {
+  const data = await fetch(`${API}/market-share`).then(r => r.json());
+
+  /* Bar chart */
+  const ctx = document.getElementById("market-bar-chart").getContext("2d");
+  if (marketChart) marketChart.destroy();
+  const top10 = data.slice(0, 10);
+  marketChart = new Chart(ctx, {
+    type:"bar",
+    data:{
+      labels: top10.map(r => `${r.operadora} / ${r.municipio}`),
+      datasets:[{
+        label:"Beneficiarios",
+        data: top10.map(r => r.total_beneficiarios),
+        backgroundColor: PALETTE,
+        borderRadius: 6,
+      }]
+    },
+    options:{
+      responsive:true, maintainAspectRatio:false, indexAxis:"y",
+      plugins:{ legend:{ display:false } },
+      scales:{
+        x:{ ticks:{ color:"#64748b" }, grid:{ color:"rgba(255,255,255,.05)" } },
+        y:{ ticks:{ color:"#94a3b8", font:{size:11} }, grid:{ display:false } }
+      }
+    }
+  });
+
+  /* Table */
+  document.getElementById("market-table").innerHTML = buildTable(data, [
+    { key:"municipio",          label:"Municipio" },
+    { key:"uf",                 label:"UF" },
+    { key:"operadora",          label:"Operadora" },
+    { key:"competencia",        label:"Competencia" },
+    { key:"total_beneficiarios",label:"Beneficiarios", render: v => fmt(v) },
+    { key:"pct_mercado",        label:"% Mercado",     render: v => badge(`${v}%`, Number(v)>30?"rose":Number(v)>15?"amber":"green") },
+  ]);
+}
+
+/* ══ PLANOS ═══════════════════════════════════════════════════ */
+async function loadPlanos() {
+  const data = await fetch(`${API}/planos`).then(r => r.json());
+  document.getElementById("planos-table").innerHTML = buildTable(data, [
+    { key:"nome_plano",          label:"Plano" },
+    { key:"operadora",           label:"Operadora" },
+    { key:"tipo_contratacao",    label:"Tipo",       render: v => badgeType(v) },
+    { key:"segmentacao",         label:"Segmentacao",render: v => badgeSeg(v) },
+    { key:"cobertura",           label:"Cobertura" },
+    { key:"possui_copart",       label:"Copart.",    render: v => badge(v?"Sim":"Nao", v?"rose":"green") },
+    { key:"municipios_cobertos", label:"Municipios", render: v => fmt(v) },
+  ]);
+}
+
+/* ══ OPERADORAS ═══════════════════════════════════════════════ */
+async function loadOperadoras() {
+  const data = await fetch(`${API}/operadoras`).then(r => r.json());
+  document.getElementById("operadoras-table").innerHTML = buildTable(data, [
+    { key:"nome_fantasia",       label:"Operadora" },
+    { key:"modalidade",          label:"Modalidade",  render: v => badge(v,"violet") },
+    { key:"uf_sede",             label:"UF" },
+    { key:"total_planos",        label:"Planos",       render: v => fmt(v) },
+    { key:"total_beneficiarios", label:"Beneficiarios",render: v => fmt(v) },
+  ]);
+}
+
+/* ══ PERFIL DE SAUDE ══════════════════════════════════════════ */
+let idhChart, coberturaChart;
+async function loadSaude() {
+  const data = await fetch(`${API}/perfil-saude`).then(r => r.json());
+
+  /* IDH chart */
+  const ctx1 = document.getElementById("idh-chart").getContext("2d");
+  if (idhChart) idhChart.destroy();
+  idhChart = new Chart(ctx1, {
+    type:"bar",
+    data:{
+      labels: data.map(r => r.municipio),
+      datasets:[{
+        label:"IDH",
+        data: data.map(r => r.idh),
+        backgroundColor: PALETTE,
+        borderRadius: 5,
+      }]
+    },
+    options:{
+      responsive:true, maintainAspectRatio:false,
+      plugins:{ legend:{ display:false } },
+      scales:{
+        y:{ min:.6, max:1, ticks:{ color:"#64748b" }, grid:{ color:"rgba(255,255,255,.05)" } },
+        x:{ ticks:{ color:"#94a3b8", font:{size:10}, maxRotation:40 }, grid:{ display:false } }
+      }
+    }
+  });
+
+  /* Cobertura chart */
+  const ctx2 = document.getElementById("cobertura-chart").getContext("2d");
+  if (coberturaChart) coberturaChart.destroy();
+  coberturaChart = new Chart(ctx2, {
+    type:"bar",
+    data:{
+      labels: data.map(r => r.municipio),
+      datasets:[{
+        label:"Cobertura %",
+        data: data.map(r => r.cobertura_pct),
+        backgroundColor: data.map((_, i) => PALETTE[(i + 4) % PALETTE.length]),
+        borderRadius: 5,
+      }]
+    },
+    options:{
+      responsive:true, maintainAspectRatio:false,
+      plugins:{ legend:{ display:false } },
+      scales:{
+        y:{ ticks:{ color:"#64748b", callback: v => v+"%" }, grid:{ color:"rgba(255,255,255,.05)" } },
+        x:{ ticks:{ color:"#94a3b8", font:{size:10}, maxRotation:40 }, grid:{ display:false } }
+      }
+    }
+  });
+
+  /* Table */
+  document.getElementById("saude-table").innerHTML = buildTable(data, [
+    { key:"municipio",         label:"Municipio" },
+    { key:"uf",                label:"UF" },
+    { key:"populacao_estimada",label:"Populacao",    render: v => fmt(v) },
+    { key:"idh",               label:"IDH",          render: v => fmtPct(Number(v)*100) },
+    { key:"cobertura_pct",     label:"% Plano",      render: v => badge(`${v}%`, Number(v)>50?"green":Number(v)>30?"amber":"rose") },
+    { key:"renda_per_capita",  label:"Renda Pc",     render: v => fmtCur(v) },
+    { key:"indice_gini",       label:"Gini",         render: v => v },
+  ]);
+}
+
+/* ══ HISTORICO ════════════════════════════════════════════════ */
+async function loadHistorico() {
+  const data = await fetch(`${API}/historico`).then(r => r.json());
+  document.getElementById("historico-table").innerHTML = buildTable(data, [
+    { key:"usuario",    label:"Usuario" },
+    { key:"municipio",  label:"Municipio" },
+    { key:"canal_acesso",label:"Canal",   render: v => badge(v, v==="mobile"?"violet":v==="api"?"amber":"cyan") },
+    { key:"filtros_utilizados", label:"Filtros", render: v => {
+        if(!v) return "—";
+        const obj = typeof v==="string" ? JSON.parse(v) : v;
+        return Object.entries(obj).map(([k,val]) => `<span class="badge badge-blue" style="margin:.1rem">${k}: ${val}</span>`).join(" ");
+    }},
+    { key:"feedbacks",  label:"Feedbacks", render: v => v > 0 ? badge(v, "green") : badge(0, "rose") },
+    { key:"created_at", label:"Data",      render: v => v ? v.replace("T"," ").slice(0,16) : "—" },
+  ]);
+}
+
+/* ── Boot ─────────────────────────────────────────────────── */
+loaded["overview"] = true;
+loadOverview();
+</script>
+</body>
+</html>
