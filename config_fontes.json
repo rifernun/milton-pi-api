@@ -1,0 +1,27 @@
+{
+    "projeto_integrador": {
+        "banco_de_dados": "PostgreSQL",
+        "linguagem_pipeline": "Python",
+        "fontes_de_dados": [
+            
+            {
+                "id": "ans_pda",
+                "nome": "Portal de Dados Abertos - ANS",
+                "url_base": "https://dadosabertos.ans.gov.br/FTP/PDA/",
+                "tipo_conexao": "FTP_HTTP",
+                "formato_esperado": "CSV_ZIP",
+                "datasets": [
+                    {"path": "operadoras_de_plano_de_saude_ativas/", "dataset": "operadora"},
+                    {"path": "operadoras_de_plano_de_saude_canceladas/", "dataset": "operadora"},
+                    {"path": "caracteristicas_produtos_saude_suplementar-008/", "dataset": "produto_saude"},
+                    {"path": "area_comercializacao_planos_ntrp/", "dataset": "abrangencia_plano"},
+                    {"path": "faixa_de_preco/", "dataset": "preco_faixa_etaria"},
+                    {"path": "valor_comercial_medio_por_municipio_NTRP/", "dataset": "preco_faixa_etaria"},
+                    {"path": "produtos_e_prestadores_hospitalares/", "dataset": "rede_credenciada_sintetica"},
+                    {"path": "operadoras_e_prestadores_nao_hospitalares/", "dataset": "rede_credenciada_sintetica"},
+                    {"path": "informacoes_consolidadas_de_beneficiarios/", "dataset": "market_share"}
+                ]
+            }
+        ]
+    }
+}
