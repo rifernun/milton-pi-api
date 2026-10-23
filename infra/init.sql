@@ -167,3 +167,11 @@ CREATE TABLE feedback_usuario (
 -- Concedendo permissões para as tabelas atuais e futuras à pipeline_user
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO pipeline_user;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO pipeline_user;
+
+-- Colunas do DER v3 (ver infra/migrations/001_conformidade_der.sql)
+ALTER TABLE preco_faixa_etaria ADD COLUMN IF NOT EXISTS faixa_etaria_inicial SMALLINT;
+ALTER TABLE preco_faixa_etaria ADD COLUMN IF NOT EXISTS faixa_etaria_final SMALLINT;
+ALTER TABLE abrangencia_plano ADD COLUMN IF NOT EXISTS tipo_abrangencia VARCHAR(30);
+ALTER TABLE municipio ADD COLUMN IF NOT EXISTS populacao_estimada INTEGER;
+ALTER TABLE municipio ADD COLUMN IF NOT EXISTS renda_media_per_capita NUMERIC(12,2);
+ALTER TABLE produto_saude ADD COLUMN IF NOT EXISTS nota_sinistralidade_media NUMERIC(7,4);
