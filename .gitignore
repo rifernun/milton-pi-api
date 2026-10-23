@@ -1,1 +1,10 @@
 .env
+
+# Gerados
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+logs/*.log
+logs/*.log.*
+*.db
