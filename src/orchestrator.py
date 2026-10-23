@@ -1,318 +1,435 @@
-"""Orchestrator to run extract -> transform -> load and log progress.
+"""
+ORQUESTRADOR PRINCIPAL — Pipeline ANS de Engenharia de Dados.
 
-This script is safe to run in `dry_run` mode: it will not write to the
-database but will exercise extraction, mapping, cleaning and build the
-upsert statements for inspection.
+  FASE 02 — Configuração e conexão PostgreSQL (database.py)
+  FASE 03/04 — Download e leitura dos CSV/ZIP em chunks (downloader.py)
+  FASE 05/06 — Staging e transformações (transforms.py)
+  FASE 07 — Carga no PostgreSQL (loader.py)
+  FASE 08 — Transação, idempotência e tratamento de erros (aqui)
+
+Regras:
+- A competência mensal inteira roda em UMA transação: qualquer falha
+  (download, ZIP corrompido, carga) faz ROLLBACK de tudo
+  (`--transacao-por-dataset` relaxa isso para depuração).
+- Chunks de 1000 registros; arquivos grandes nunca são carregados na RAM.
+- Idempotência: ids determinísticos + ON CONFLICT; snapshots por fonte/
+  competência são substituídos (DELETE + INSERT) na mesma transação.
+- Datasets são executados em ordem de dependência (FKs), não na ordem do config.
 """
 
-import logging
-import time
+from __future__ import annotations
+
+import argparse
+import re
 import json
-import os
-from datetime import datetime
+import logging
+import sys
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+from typing import Callable, Optional
 
-from .extract_ms import fetch_ms_from_file, fetch_ms_all
-from .extract_ans import download_csv_from_zip, stream_and_process
-from .convert import map_records, load_config
-from .mappings import get_mapping
-from .transform_load import clean_dataframe, chunked_upsert
-from sqlalchemy import create_engine
+import pandas as pd
+import requests
+from sqlalchemy.engine import Connection
+
+from . import transforms as T
+from .database import create_db_engine, ping, validate_schema
+from .downloader import CHUNK_SIZE, build_session, iter_dataset_sources
+from .loader import Loader, get_or_create_serie_mensal
+
+ROOT = Path(__file__).resolve().parents[1]
+LOG_FILE = ROOT / "logs" / "pipeline.log"
+CONFIG_PATH = ROOT / "config.json"
+
+logger = logging.getLogger(__name__)
 
 
-LOG_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'logs', 'pipeline.log'))
+def _setup_logging(level: int = logging.INFO) -> None:
+    LOG_FILE.parent.mkdir(exist_ok=True)
+    fmt = logging.Formatter("[%(asctime)s] [%(levelname)s] %(name)s — %(message)s")
+    root = logging.getLogger()
+    if root.handlers:  # evita handlers duplicados em chamadas repetidas
+        return
+    root.setLevel(level)
+    for handler in (
+        RotatingFileHandler(LOG_FILE, maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8"),
+        logging.StreamHandler(sys.stdout),
+    ):
+        handler.setFormatter(fmt)
+        root.addHandler(handler)
 
 
-def setup_logging():
-    os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
-    logging.basicConfig(level=logging.INFO,
-                        format='[%(asctime)s] [%(levelname)s] %(message)s',
-                        handlers=[logging.FileHandler(LOG_PATH, mode='a', encoding='utf-8'),
-                                  logging.StreamHandler()])
+def _load_config() -> dict:
+    with CONFIG_PATH.open(encoding="utf-8") as f:
+        return json.load(f)
 
 
-def run_pipeline(dry_run: bool = True):
-    start_time = datetime.utcnow()
-    logging.info('Pipeline started')
-    rows_inserted = 0
-    status = 'SUCCESS'
+def _get_ans_entry(cfg: dict) -> Optional[dict]:
+    for fonte in cfg.get("projeto_integrador", {}).get("fontes_de_dados", []):
+        if fonte.get("id") == "ans_pda":
+            return fonte
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Contexto e handlers por dataset
+# ---------------------------------------------------------------------------
+
+@dataclass
+class Context:
+    loader: Loader
+    http: requests.Session
+    base_url: str
+    ano: int
+    mes: int
+    id_serie_mensal: int
+
+    @property
+    def competencia(self) -> int:
+        return self.ano * 100 + self.mes
+
+    def serie_from_yyyymm(self, yyyymm: int) -> int:
+        return get_or_create_serie_mensal(self.loader.conn, yyyymm // 100, yyyymm % 100)
+
+    def sources(self, ds_cfg: dict, usecols):
+        return closing(iter_dataset_sources(
+            self.http, self.base_url, ds_cfg,
+            competencia=self.competencia, usecols=usecols, chunk_size=CHUNK_SIZE,
+        ))
+
+
+def _handle_geografia(ctx: Context, ds_cfg: dict) -> int:
+    rows = 0
+    with ctx.sources(ds_cfg, T.GEOGRAFIA_COLS) as sources:
+        for _, chunks in sources:
+            for chunk in chunks:
+                estados, municipios = T.transform_geografia(chunk)
+                ctx.loader.upsert("estado", estados)
+                rows += ctx.loader.upsert("municipio", municipios)
+    return rows
+
+
+def _handle_operadora(ctx: Context, ds_cfg: dict) -> int:
+    rows = 0
+    situacao = ds_cfg.get("situacao", "ATIVA")
+    with ctx.sources(ds_cfg, T.OPERADORA_COLS) as sources:
+        for _, chunks in sources:
+            for chunk in chunks:
+                rows += ctx.loader.upsert("operadora", T.transform_operadora(chunk, situacao))
+    return rows
+
+
+def _get_json(ctx: Context, url: str):
+    with ctx.http.get(url, timeout=(30, 300)) as resp:
+        resp.raise_for_status()
+        return resp.json()
+
+
+def _handle_ibge_localidades(ctx: Context, ds_cfg: dict) -> int:
+    estados = T.transform_ibge_estados(_get_json(ctx, ds_cfg["url_estados"]))
+    municipios = T.transform_ibge_municipios(_get_json(ctx, ds_cfg["url_municipios"]))
+    if ds_cfg.get("url_populacao"):
+        pop = T.transform_sidra_populacao(_get_json(ctx, ds_cfg["url_populacao"]))
+        pop = pop.sort_values("ano").drop_duplicates("id_municipio", keep="last")
+        municipios = municipios.merge(
+            pop[["id_municipio", "populacao"]].rename(columns={"id_municipio": "id", "populacao": "populacao_estimada"}),
+            on="id", how="left")
+    ctx.loader.upsert("estado", estados)
+    return len(estados) + ctx.loader.upsert("municipio", municipios)
+
+
+def _handle_painel_precificacao(ctx: Context, ds_cfg: dict) -> int:
+    """Atualiza só a nota de sinistralidade de planos já cadastrados."""
+    agg = T.Aggregator(["id"], ["soma", "n"])
+    with ctx.sources(ds_cfg, T.PAINEL_COLS) as sources:
+        for _, chunks in sources:
+            for chunk in chunks:
+                agg.add(T.transform_painel_chunk(chunk))
+    df = T.finalize_sinistralidade(agg.result())
+    df = ctx.loader.keep_known(df, "id", "produto_saude") if not df.empty else df
+    return ctx.loader.upsert("produto_saude", df)
+
+
+def _handle_produto_saude(ctx: Context, ds_cfg: dict) -> int:
+    rows = 0
+    with ctx.sources(ds_cfg, T.PRODUTO_SAUDE_COLS) as sources:
+        for _, chunks in sources:
+            for chunk in chunks:
+                produtos, operadoras = T.transform_produto_saude(chunk)
+                # Não sobrescreve os dados mais completos vindos do Relatorio_cadop
+                ctx.loader.upsert("operadora", operadoras, mode="ignore")
+                rows += ctx.loader.upsert("produto_saude", produtos)
+    return rows
+
+
+def _handle_abrangencia(ctx: Context, ds_cfg: dict) -> int:
+    rows = 0
+    keys = ("id_produto_saude", "id_municipio")
+    with ctx.sources(ds_cfg, T.ABRANGENCIA_COLS) as sources:
+        for _, chunks in sources:
+            for chunk in chunks:
+                df = ctx.loader.keep_known(T.transform_abrangencia_plano(chunk), "id_produto_saude", "produto_saude")
+                ctx.loader.ensure_municipios(df["id_municipio"])
+                rows += ctx.loader.upsert("abrangencia_plano", df, conflict_cols=keys)
+    return rows
+
+
+def _handle_preco_faixa_etaria(ctx: Context, ds_cfg: dict) -> int:
+    """O período é o do arquivo (YYYYMM.zip), não o da execução."""
+    rows = 0
+    with ctx.sources(ds_cfg, T.VCM_COLS) as sources:
+        for name, chunks in sources:
+            agg = T.Aggregator(["id_produto_saude", "cd_faixa"], ["soma", "n"])
+            for chunk in chunks:
+                agg.add(T.transform_vcm_chunk(chunk))
+            serie = ctx.serie_from_yyyymm(int(re.search(r"(\d{6})", name).group(1)))
+            df = T.finalize_preco_faixa_etaria(agg.result(), serie)
+            df = ctx.loader.keep_known(df, "id_produto_saude", "produto_saude") if not df.empty else df
+            ctx.loader.delete_where("preco_faixa_etaria", id_serie_mensal=serie)
+            rows += ctx.loader.upsert("preco_faixa_etaria", df)
+            logger.info("[PRECO] %s -> série %d", name, serie)
+    return rows
+
+
+def _handle_rede_credenciada(ctx: Context, ds_cfg: dict) -> int:
+    """~1.5 GB, um CSV por UF. Agrega cada UF em memória (chaves distintas,
+    não linhas brutas) e grava; município pertence a uma única UF, então as
+    chaves não se repetem entre membros do ZIP."""
+    rows = 0
+    ctx.loader.delete_where("rede_credenciada_sintetica", fonte_estimativa=T.REDE_FONTE)
+    with ctx.sources(ds_cfg, T.REDE_CRED_COLS) as sources:
+        for name, chunks in sources:
+            agg = T.Aggregator(["id_produto_saude", "id_municipio", "tipo_servico"], ["quantidade_estimada"])
+            for chunk in chunks:
+                agg.add(T.transform_rede_credenciada_chunk(chunk))
+            df = T.finalize_rede_credenciada(agg.result())
+            if df.empty:
+                continue
+            df = ctx.loader.keep_known(df, "id_produto_saude", "produto_saude", label=name)
+            ctx.loader.ensure_municipios(df["id_municipio"])
+            n = ctx.loader.upsert("rede_credenciada_sintetica", df)
+            logger.info("[REDE] %s: %d linhas sintéticas", name, n)
+            rows += n
+    return rows
+
+
+def _handle_market_share(ctx: Context, ds_cfg: dict) -> int:
+    """Um sib_ativo_[UF].zip por UF de residência -> contagem por (operadora, município)."""
+    rows = 0
+    limpas: set[int] = set()  # séries cujo snapshot já foi apagado nesta execução
+    with ctx.sources(ds_cfg, T.SIB_COLS) as sources:
+        for name, chunks in sources:
+            agg = T.Aggregator(["competencia", "id_operadora", "id_municipio"], ["total_beneficiarios"])
+            for chunk in chunks:
+                agg.add(T.transform_sib_chunk(chunk))
+            df = T.finalize_market_share(agg.result())
+            if df.empty:
+                continue
+            for comp in df["competencia"].unique():
+                serie = ctx.serie_from_yyyymm(int(comp))
+                if serie not in limpas:
+                    ctx.loader.delete_where("market_share", id_serie_mensal=serie)
+                    limpas.add(serie)
+            df = ctx.loader.keep_known(df, "id_operadora", "operadora", label=name)
+            ctx.loader.ensure_municipios(df["id_municipio"])
+            n = ctx.loader.upsert("market_share", df)
+            logger.info("[MARKET_SHARE] %s: %d linhas", name, n)
+            rows += n
+    return rows
+
+
+def _handle_taxa_cobertura(ctx: Context, ds_cfg: dict) -> int:
+    agg = T.Aggregator(["ano", "id_municipio"], ["benef", "populacao"])
+    with ctx.sources(ds_cfg, T.TAXA_COBERTURA_COLS) as sources:
+        for _, chunks in sources:
+            for chunk in chunks:
+                agg.add(T.transform_taxa_cobertura_chunk(chunk))
+    agg_df = agg.result()
+    pop_ibge = None
+    if ds_cfg.get("url_populacao_ibge") and not agg_df.empty:
+        partes = []
+        for ano in sorted(agg_df["ano"].dropna().astype(int).unique()):
+            try:
+                partes.append(T.transform_sidra_populacao(_get_json(ctx, ds_cfg["url_populacao_ibge"].format(ano=ano))))
+            except Exception as exc:  # ano ainda não publicado pelo IBGE
+                logger.warning("População IBGE %d indisponível: %s", ano, exc)
+        pop_ibge = pd.concat(partes, ignore_index=True) if partes else None
+    df = T.finalize_perfil_saude_publica(agg_df, pop_ibge)
+    if df.empty:
+        return 0
+    ctx.loader.ensure_series_anuais(df["id_serie_anual"])
+    ctx.loader.ensure_municipios(df["id_municipio"])
+    return ctx.loader.upsert("perfil_saude_publica", df)
+
+
+Handler = Callable[[Context, dict], int]
+
+# Ordem = ordem de execução (dimensões antes de fatos, por causa das FKs).
+# Datasets do config sem handler aqui não têm tabela de destino no DDL.
+DATASET_HANDLERS: dict[str, Handler] = {
+    "geografia":                       _handle_geografia,
+    "ibge_localidades":                _handle_ibge_localidades,
+    "operadora_cancelada":             _handle_operadora,
+    "operadora_ativa":                 _handle_operadora,
+    "produto_saude":                   _handle_produto_saude,
+    "abrangencia_plano":               _handle_abrangencia,
+    "valor_comercial_medio_municipio": _handle_preco_faixa_etaria,
+    "painel_precificacao":             _handle_painel_precificacao,
+    "rede_credenciada_hospitalar":     _handle_rede_credenciada,
+    "beneficiarios_operadora":         _handle_market_share,
+    "taxa_cobertura":                  _handle_taxa_cobertura,
+}
+
+
+# ---------------------------------------------------------------------------
+# PIPELINE PRINCIPAL
+# ---------------------------------------------------------------------------
+
+def _run_dataset(ctx: Context, ds_cfg: dict) -> int:
+    ds_id = ds_cfg["dataset"]
+    logger.info("--- Dataset %s ---", ds_id)
+    started = datetime.now(timezone.utc)
+    rows = DATASET_HANDLERS[ds_id](ctx, ds_cfg)
+    logger.info("Dataset %s: OK (%d linhas, %.1fs)", ds_id, rows,
+                (datetime.now(timezone.utc) - started).total_seconds())
+    return rows
+
+
+def _new_context(conn: Connection, http: requests.Session, base_url: str, ano: int, mes: int) -> Context:
+    serie = get_or_create_serie_mensal(conn, ano, mes)
+    return Context(Loader(conn), http, base_url, ano, mes, serie)
+
+
+def run_pipeline(
+    competencia_ano: int,
+    competencia_mes: int,
+    datasets: Optional[list[str]] = None,
+    transacao_unica: bool = True,
+) -> dict:
+    """Executa a pipeline ANS para uma competência mensal.
+
+    transacao_unica=True (padrão): tudo em um BEGIN...COMMIT; qualquer erro
+    faz ROLLBACK da competência inteira (status ERROR).
+    transacao_unica=False: uma transação por dataset (status PARTIAL em falhas).
+    """
+    start = datetime.now(timezone.utc)
+    logger.info("=== PIPELINE ANS — Competência %04d-%02d ===", competencia_ano, competencia_mes)
+    summary: dict = {
+        "competencia": f"{competencia_ano:04d}-{competencia_mes:02d}",
+        "status": "ERROR",
+        "datasets": {},
+        "rows_total": 0,
+        "start": start.isoformat(),
+    }
 
     try:
-        # Load config (optional) for endpoints
-        try:
-            cfg = load_config()
-        except Exception:
-            cfg = {}
-
-        # --- Extraction ---
-        records = []
-        logging.info('Starting extraction')
-        # Prefer configured sources from config_fontes.json
-        ms_entry = None
-        ans_entry = None
-        try:
-            fontes = cfg.get('projeto_integrador', {}).get('fontes_de_dados', [])
-            for f in fontes:
-                if f.get('id') == 'ms_dados_abertos':
-                    ms_entry = f
-                if f.get('id') == 'ans_pda':
-                    ans_entry = f
-        except Exception:
-            ms_entry = ans_entry = None
-
-        if ms_entry and ms_entry.get('tipo_conexao') == 'REST_API':
-            base = ms_entry.get('url_base')
-            pagination = ms_entry.get('pagination', {}) or {}
-            page_param = pagination.get('page_param', 'page')
-            page_size_param = pagination.get('page_size_param', 'limit')
-            start_page = pagination.get('start_page', 1)
-            page_size = pagination.get('page_size', 1000)
-            pagination_style = pagination.get('style', 'page')
-            offset_param = pagination.get('offset_param', 'offset')
-
-            ms_datasets = ms_entry.get('datasets', [])
-            records = []
-            if ms_datasets:
-                for ds in ms_datasets:
-                    endpoint = ds.get('endpoint')
-                    dataset_key = ds.get('dataset')
-                    try:
-                        logging.info('Fetching MS dataset %s from %s%s', dataset_key, base, endpoint)
-                        ds_records = fetch_ms_all(base_url=base, path=endpoint, params=None,
-                                                  page_param=page_param, page_size_param=page_size_param,
-                                                  start_page=start_page, page_size=page_size,
-                                                  pagination_style=pagination_style, offset_param=offset_param)
-                        logging.info('MS dataset %s: %d records', dataset_key, len(ds_records))
-                        # Process this dataset separately: map and load below
-                        # We'll tag records with dataset_key for downstream selection
-                        for r in ds_records:
-                            if isinstance(r, dict):
-                                r['_dataset'] = dataset_key
-                        records.extend(ds_records)
-                    except Exception as e:
-                        logging.exception('Failed to fetch MS dataset %s: %s', dataset_key, e)
-            else:
-                logging.info('No MS datasets configured; using local sample')
-                records = fetch_ms_from_file()
-        else:
-            logging.info('No MS REST config found; using local sample')
-            records = fetch_ms_from_file()
-
-        # Optionally fetch ANS CSVs if configured and process per dataset
-        # prepare engine early so streaming callbacks can use it
-        # Prefer explicit DATABASE_URL env var, else build from POSTGRES_* env vars
-        db_url = os.environ.get('DATABASE_URL')
-        if not db_url:
-            user = os.environ.get('POSTGRES_USER') or os.environ.get('POSTGRES_USER', 'postgres')
-            pwd = os.environ.get('POSTGRES_PASSWORD')
-            db = os.environ.get('POSTGRES_DB') or os.environ.get('POSTGRES_DB', 'postgres')
-            host = os.environ.get('POSTGRES_HOST', 'localhost')
-            port = os.environ.get('POSTGRES_PORT', '5432')
-            if user and pwd and db:
-                db_url = f'postgresql+psycopg2://{user}:{pwd}@{host}:{port}/{db}'
-        if db_url:
-            try:
-                engine = create_engine(db_url)
-                logging.info('Using database engine %s', db_url)
-            except Exception:
-                logging.exception('Failed to create DB engine from %s, falling back to sqlite in-memory', db_url)
-                engine = create_engine('sqlite:///:memory:')
-        else:
-            engine = create_engine('sqlite:///:memory:')
-
-        # If running for real (not dry_run), perform a small write test and ensure capability
-        if not dry_run:
-            try:
-                from .transform_load import ensure_unique_constraint
-                def run_db_write_test():
-                    import pandas as pd
-                    test_table = 'pipetest'
-                    test_df = pd.DataFrame([{'id': 1, 'val': 'a'}, {'id': 2, 'val': 'b'}])
-                    # create table with PK for sqlite, or create empty table and add unique constraint on Postgres
-                    try:
-                        if engine.dialect.name.lower().startswith('sqlite'):
-                            with engine.begin() as conn:
-                                conn.execute(text(f'CREATE TABLE IF NOT EXISTS "{test_table}" (id INTEGER PRIMARY KEY, val TEXT)'))
-                        else:
-                            test_df.head(0).to_sql(test_table, engine, index=False)
-                            try:
-                                ensure_unique_constraint(engine, test_table, ['id'])
-                            except Exception:
-                                logging.exception('Failed to ensure unique constraint on test table')
-                    except Exception:
-                        logging.exception('Failed to create test table')
-                    # insert rows
-                    try:
-                        from .transform_load import chunked_upsert
-                        chunked_upsert(engine, test_df, test_table, pk_columns=['id'], chunk_size=1000, dry_run=False)
-                    finally:
-                        try:
-                            with engine.begin() as conn:
-                                conn.execute(text(f'DROP TABLE IF EXISTS "{test_table}"'))
-                        except Exception:
-                            pass
-
-                run_db_write_test()
-                logging.info('DB write test completed')
-            except Exception:
-                logging.exception('DB write test failed')
-
-        if ans_entry and ans_entry.get('formato_esperado', '').upper().startswith('CSV'):
-            try:
-                ans_url = ans_entry.get('url_base')
-                datasets = ans_entry.get('datasets', [])
-                logging.info('Attempting to discover ANS datasets under %s', ans_url)
-                if datasets:
-                        from .extract_ans import stream_and_process
-                        for ds in datasets:
-                            path = ds.get('path')
-                            dataset_key = ds.get('dataset')
-                            try:
-                                def _process_chunk(rows):
-                                    # rows: list[dict]
-                                    if not rows:
-                                        return
-                                    for r in rows:
-                                        if isinstance(r, dict):
-                                            r['_dataset'] = dataset_key
-                                    # map, clean and upsert per chunk to avoid memory build-up
-                                    mapping = get_mapping('ANS', dataset_key) or {}
-                                    mapped_rows = [map_records([r], mapping)[0] for r in rows]
-                                    import pandas as pd
-                                    df_chunk = pd.DataFrame(mapped_rows)
-                                    date_cols = [v for v in mapping.values() if 'date' in v or 'data' in v or 'vigencia' in v]
-                                    int_cols = [v for v in mapping.values() if 'quantidade' in v or 'qt_' in v or 'id' in v or 'valor' in v]
-                                    df_clean_chunk = clean_dataframe(df_chunk, mapping=None, date_columns=date_cols, int_columns=int_cols, fill_values={}, pk_columns=None)
-                                    if df_clean_chunk is None or df_clean_chunk.shape[1] == 0:
-                                        logging.warning('Chunk for dataset %s produced no columns; skipping chunk', dataset_key)
-                                        return
-                                    try:
-                                        # create table if not exists for reflection in dry-run
-                                        df_clean_chunk.head(0).to_sql(dataset_key, engine, index=False)
-                                    except Exception:
-                                        pass
-                                    results = chunked_upsert(engine, df_clean_chunk, dataset_key, pk_columns=[c for c in df_clean_chunk.columns if 'id' in c][:2], chunk_size=1000, dry_run=dry_run)
-                                    for r in results:
-                                        nonlocal_total_rows[0] += r.get('rows', 0)
-
-                                # keep a mutable counter to accumulate rows from callback
-                                nonlocal_total_rows = [0]
-                                stream_and_process(ans_url, path, process_chunk=_process_chunk, chunk_size=1000)
-                                logging.info('ANS dataset %s: streamed chunks processed, rows=%d', dataset_key, nonlocal_total_rows[0])
-                                # no need to add to records list; counts are tracked
-                                total_rows += nonlocal_total_rows[0]
-                            except Exception as e:
-                                logging.exception('Failed to fetch ANS dataset %s at %s: %s', dataset_key, path, e)
-            except Exception:
-                logging.exception('ANS extraction failed or not applicable')
-
-        # --- Mapping + per-dataset processing ---
-        logging.info('Applying mapping and loading per dataset')
-        mapped = []
-        import pandas as pd
-        # Use the previously-created in-memory engine for dry-run table creation and statement rendering
-
-        # Group records by their tagged dataset if present
-        by_dataset = {}
-        for r in records:
-            if isinstance(r, dict) and '_dataset' in r:
-                k = r.pop('_dataset')
-            else:
-                # fallback heuristics
-                if 'CNPJ' in r:
-                    k = 'operadora'
-                elif 'idMunicipio' in r or 'co_municipio_ibge' in r:
-                    k = 'serie_temporal_mensal'
-                else:
-                    k = 'perfil_saude_publica'
-            by_dataset.setdefault(k, []).append(r)
-
-        # Process each dataset independently: map, clean, and upsert (dry-run)
-        total_rows = 0
-        for dataset_key, recs in by_dataset.items():
-            mapping = get_mapping('ANS', dataset_key) or get_mapping('MS', dataset_key) or {}
-            if not recs:
-                continue
-            logging.info('Processing dataset %s (%d rows)', dataset_key, len(recs))
-            mapped_rows = [map_records([r], mapping)[0] for r in recs]
-            df_ds = pd.DataFrame(mapped_rows)
-            # Basic cleaning heuristic: try to detect date/int columns from mapping values
-            date_cols = [v for v in mapping.values() if 'date' in v or 'data' in v or 'vigencia' in v]
-            int_cols = [v for v in mapping.values() if 'quantidade' in v or 'qt_' in v or 'id' in v or 'valor' in v]
-            df_clean = clean_dataframe(df_ds, mapping=None, date_columns=date_cols, int_columns=int_cols, fill_values={}, pk_columns=None)
-
-            # Skip datasets that result in no columns (mapping missing or malformed file)
-            if df_clean is None or df_clean.shape[1] == 0:
-                logging.warning('Dataset %s produced no columns after mapping/cleaning; skipping', dataset_key)
-                continue
-
-            table_name = dataset_key
-            # ensure table exists for reflection during dry-run
-            try:
-                df_clean.head(0).to_sql(table_name, engine, index=False)
-            except Exception:
-                logging.exception('Failed to create table for dataset %s; skipping upsert', dataset_key)
-                continue
-
-            results = chunked_upsert(engine, df_clean, table_name, pk_columns=[c for c in df_clean.columns if 'id' in c][:2], chunk_size=1000, dry_run=dry_run)
-            for r in results:
-                total_rows += r.get('rows', 0)
-
-        rows_inserted = total_rows
-
-        # --- Transform / Clean ---
-        import pandas as pd
-        df = pd.DataFrame(mapped)
-        df_clean = clean_dataframe(df,
-                      mapping=None,
-                      date_columns=['date'],
-                      int_columns=['new_cases', 'new_deaths'],
-                      fill_values={'new_cases': 0, 'new_deaths': 0},
-                      pk_columns=['municipio_id', 'date'])
-
-        # --- Load (dry-run upsert) ---
-        logging.info('Preparing upsert (dry_run=%s)', dry_run)
-        # Use the existing in-memory engine created earlier
-
-        # If cleaning produced no columns, skip final staging upsert
-        if df_clean is None or df_clean.shape[1] == 0:
-            logging.warning('Final staging DataFrame has no columns; skipping staging upsert')
-        else:
-            try:
-                df_clean.head(0).to_sql('staging_table', engine, index=False)
-            except Exception:
-                logging.exception('Failed to create staging_table; skipping final upsert')
-                raise
-
-            results = chunked_upsert(engine, df_clean, 'staging_table', pk_columns=['municipio_id', 'date'], chunk_size=1000, dry_run=dry_run)
-            for r in results:
-                rows_inserted += r.get('rows', 0)
-
+        ans = _get_ans_entry(_load_config())
+        if not ans:
+            raise RuntimeError("Fonte 'ans_pda' não encontrada no config.json.")
     except Exception as exc:
-        logging.exception('Pipeline failed: %s', exc)
-        status = 'ERROR'
+        logger.exception("Config inválido")
+        summary["error"] = str(exc)
+        return summary
 
-    end_time = datetime.utcnow()
-    duration = (end_time - start_time).total_seconds()
-    # Write summary record
-    summary = {
-        'start_time': start_time.isoformat() + 'Z',
-        'end_time': end_time.isoformat() + 'Z',
-        'duration_seconds': duration,
-        'rows_processed': rows_inserted,
-        'status': status,
-    }
-    logging.info('Pipeline finished: %s', json.dumps(summary))
+    todos = [d for f in _load_config()["projeto_integrador"]["fontes_de_dados"] for d in f.get("datasets", [])]
+    plan = [d for d in todos if not datasets or d["dataset"] in datasets]
+    for d in plan:
+        if d["dataset"] not in DATASET_HANDLERS:
+            summary["datasets"][d["dataset"]] = {"status": "SKIPPED", "rows": 0, "motivo": "sem tabela de destino no DDL"}
+    order = list(DATASET_HANDLERS)
+    plan = sorted((d for d in plan if d["dataset"] in DATASET_HANDLERS), key=lambda d: order.index(d["dataset"]))
+
+    engine = None
+    try:
+        engine = create_db_engine()
+        if not ping(engine):
+            raise RuntimeError("Banco inacessível (ping falhou).")
+        validate_schema(engine)
+
+        with build_session() as http:
+            if transacao_unica:
+                _run_single_transaction(engine, http, ans["url_base"], competencia_ano, competencia_mes, plan, summary)
+            else:
+                _run_per_dataset(engine, http, ans["url_base"], competencia_ano, competencia_mes, plan, summary)
+    except Exception as exc:
+        logger.exception("Pipeline abortada: %s", exc)
+        summary["status"] = "ERROR"
+        summary["error"] = str(exc)
+    finally:
+        if engine is not None:
+            engine.dispose()
+
+    end = datetime.now(timezone.utc)
+    summary["rows_total"] = sum(d.get("rows", 0) for d in summary["datasets"].values() if d["status"] == "OK")
+    summary["end"] = end.isoformat()
+    summary["duration_seconds"] = round((end - start).total_seconds(), 1)
+    logger.info("=== PIPELINE CONCLUÍDA — %s | %d linhas | %.1fs ===",
+                summary["status"], summary["rows_total"], summary["duration_seconds"])
     return summary
 
 
-def main():
-    setup_logging()
+def _run_single_transaction(engine, http, base_url, ano, mes, plan, summary) -> None:
+    current = None
     try:
-        summary = run_pipeline(dry_run=False)
-        print('Summary:', summary)
-    except Exception as e:
-        logging.exception('Uncaught error in orchestrator: %s', e)
+        with engine.begin() as conn:
+            ctx = _new_context(conn, http, base_url, ano, mes)
+            for ds_cfg in plan:
+                current = ds_cfg["dataset"]
+                summary["datasets"][current] = {"status": "OK", "rows": _run_dataset(ctx, ds_cfg)}
+            current = None
+        summary["status"] = "OK"
+    except Exception as exc:
+        for result in summary["datasets"].values():
+            if result["status"] == "OK":
+                result["status"] = "ROLLBACK"
+        if current:
+            summary["datasets"][current] = {"status": "ERROR", "rows": 0, "error": str(exc)}
+        logger.error("ROLLBACK da competência inteira (falha em %s)", current)
+        raise
 
 
-if __name__ == '__main__':
+def _run_per_dataset(engine, http, base_url, ano, mes, plan, summary) -> None:
+    all_ok = True
+    for ds_cfg in plan:
+        ds_id = ds_cfg["dataset"]
+        try:
+            with engine.begin() as conn:
+                rows = _run_dataset(_new_context(conn, http, base_url, ano, mes), ds_cfg)
+            summary["datasets"][ds_id] = {"status": "OK", "rows": rows}
+        except Exception as exc:
+            logger.exception("Dataset %s: FALHOU (rollback do dataset)", ds_id)
+            summary["datasets"][ds_id] = {"status": "ERROR", "rows": 0, "error": str(exc)}
+            all_ok = False
+    summary["status"] = "OK" if all_ok else "PARTIAL"
+
+
+def main() -> None:
+    """Uso:
+        python -m src.orchestrator                      # competência atual
+        python -m src.orchestrator 2026 9               # competência 2026-09
+        python -m src.orchestrator 2026 9 operadora_ativa produto_saude
+        python -m src.orchestrator 2026 9 --transacao-por-dataset
+    """
+    now = datetime.now(timezone.utc)
+    parser = argparse.ArgumentParser(description="Pipeline ANS — Projeto Integrador")
+    parser.add_argument("ano", nargs="?", type=int, default=now.year)
+    parser.add_argument("mes", nargs="?", type=int, default=now.month)
+    parser.add_argument("datasets", nargs="*", help="IDs dos datasets (padrão: todos)")
+    parser.add_argument("--transacao-por-dataset", action="store_true",
+                        help="commit por dataset em vez de uma transação por competência")
+    parser.add_argument("-v", "--verbose", action="store_true", help="log em nível DEBUG")
+    args = parser.parse_args()
+    if not 1 <= args.mes <= 12:
+        parser.error("mes deve estar entre 1 e 12")
+
+    _setup_logging(logging.DEBUG if args.verbose else logging.INFO)
+    result = run_pipeline(args.ano, args.mes, args.datasets or None, not args.transacao_por_dataset)
+    print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+    sys.exit(0 if result["status"] in ("OK", "PARTIAL") else 1)
+
+
+if __name__ == "__main__":
     main()
