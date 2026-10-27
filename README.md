@@ -128,7 +128,7 @@ Modelo em `.env.example` (copiar para `.env`, que fica fora do git). `DATABASE_U
 4. **Dados**, uma das duas:
    - copiar o banco local já carregado: `bash infra/supabase_setup.sh --copiar` (só para destino vazio; usa `pg_dump --data-only` do container);
    - ou rodar a pipeline direto no Supabase: `python -m src.orchestrator 2026 10` (1h30–2h).
-5. **Agendamento (RNF03):** `.github/workflows/etl.yml` roda todo dia à meia-noite de Brasília; criar o secret `DATABASE_URL` no GitHub. Sem o secret, o job só roda os testes.
+5. **Agendamento (RNF03):** `.github/workflows/etl.yml` roda todo dia à meia-noite de Brasília; criar o secret `DATABASE_URL` no GitHub. Sem o secret, o job só roda os testes. O GitHub só agenda workflows do branch padrão (`prototype`), então o agendamento começa quando o `etl.yml` chegar lá.
 
 ---
 
