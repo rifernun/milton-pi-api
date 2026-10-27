@@ -23,17 +23,6 @@ from src.loader import Loader, _to_rows
 # Helpers de transformação
 # =============================================================================
 
-@pytest.mark.parametrize("raw, expected", [
-    ("00 a 18 anos", "0-18"),
-    ("19-28", "19-28"),
-    ("29 até 38", "29-38"),
-    ("59 ou mais", "59+"),
-    ("59+", "59+"),
-])
-def test_sanitize_faixa(raw, expected):
-    assert T._sanitize_faixa(raw) == expected
-
-
 def test_decimal_formato_brasileiro():
     s = pd.Series(["263,64", "1.581,60", "41.78", "", None])
     out = T._decimal(s)
@@ -95,12 +84,14 @@ def test_produto_saude_e_operadora_referenciada():
         "RAZAO_SOCIAL": ["Unimed Três Pontas", "Bradesco"], "GR_MODALIDADE": ["Cooperativa Médica", "Seguradora"],
         "CONTRATACAO": ["Individual ou familiar"] * 2, "SGMT_ASSISTENCIAL": ["Ambulatorial"] * 2,
         "COBERTURA": ["Médico-hospitalar"] * 2,
+        "ABRANGENCIA_COBERTURA": ["Grupo de municípios", "	Nacional	"],
         "FATOR_MODERADOR": ["Coparticipação", "Ausente"],
         "SITUACAO_PLANO": ["Ativo", "Cancelado"],
     })
     prod, ops = T.transform_produto_saude(df)
     assert prod["possui_copart"].tolist() == [True, False]
     assert prod["ativo"].tolist() == [True, False]
+    assert prod["abrangencia_geografica"].tolist() == ["Grupo de municípios", "Nacional"]
     assert ops.set_index("id").loc[5711, "registro_ans"] == "005711"
 
 
@@ -128,15 +119,23 @@ def test_preco_faixa_etaria_media_entre_municipios():
 
 def test_rede_credenciada_agregacao_sintetica():
     df = pd.DataFrame({
-        "ID_PLANO": ["16790991"] * 4 + ["1"],
-        "CD_MUNICIPIO": ["120040"] * 4 + [None],
-        "DE_CLAS_ESTB_SAUDE": ["Assistencia Hospitalar", "Hospital Dia", "LABORATORIO X", "Outros", "Hospital"],
-        "DE_TIPO_PRESTADOR": ["", "", "", "Consultorio isolado", ""],
+        "ID_PLANO": ["16790991"] * 6 + ["1"],
+        "CD_MUNICIPIO": ["120040"] * 4 + ["120050", "120040", None],
+        "DE_CLAS_ESTB_SAUDE": ["Assistencia Hospitalar", "Hospital Dia", "LABORATORIO X", "Outros",
+                               "Demais Estabelecimentos", "Assistencia Hospitalar", "Hospital"],
+        "DE_TIPO_PRESTADOR": ["", "", "", "Consultorio isolado", "Proprio", "", ""],
+        "DT_ATUALIZACAO": ["2026-10-24"] * 5 + ["2026-11-02", "2026-10-24"],
     })
-    out = T.finalize_rede_credenciada(T.transform_rede_credenciada_chunk(df))
-    got = out.set_index("tipo_servico")["quantidade_estimada"].to_dict()
-    assert got == {"HOSPITAL": 2, "LABORATORIO": 1, "CONSULTORIO": 1}
-    assert out["id"].is_unique
+    agg = T.Aggregator(list(T.REDE_KEYS), list(T.REDE_QTD_COLS))
+    agg.add(T.transform_rede_credenciada_chunk(df.iloc[:2]))
+    agg.add(T.transform_rede_credenciada_chunk(df.iloc[2:]))
+    out = T.finalize_rede_credenciada(agg.result()).set_index(["id_serie_mensal", "id_municipio"])
+    assert out.loc[(202610, 120040), list(T.REDE_QTD_COLS)].tolist() == [2, 0, 1, 1]
+    # par presente sem nenhum dos tipos: fica com zeros (SELECT do instrucoes.md)
+    assert out.loc[(202610, 120050), list(T.REDE_QTD_COLS)].tolist() == [0, 0, 0, 0]
+    # período vem do DT_ATUALIZACAO; outro mês = outra linha (histórico mensal)
+    assert out.loc[(202611, 120040), "qtd_hospitais"] == 1
+    assert len(out) == 3 and out["id"].is_unique
 
 
 def test_market_share():
@@ -258,3 +257,50 @@ def test_taxa_usa_populacao_ibge_do_mesmo_ano():
     out = T.finalize_perfil_saude_publica(agg, pop).set_index("id_serie_anual")
     assert out.loc[2026, "taxa_cobertura_plano_saude"] == pytest.approx(0.25)
     assert pd.isna(out.loc[2025, "taxa_cobertura_plano_saude"])  # não mistura anos
+
+
+def test_populacao_anual_e_vigente():
+    sidra = [{"resultados": [{"series": [
+        {"localidade": {"id": "1200050"}, "serie": {"2024": "90", "2025": "100", "2022": "-"}},
+    ]}]}]
+    pop = T.transform_sidra_populacao(sidra)
+    serie = T.finalize_populacao_anual(pop).set_index("id_serie_anual")
+    assert serie["populacao_estimada"].to_dict() == {2024: 90, 2025: 100}  # ausência fica vazia
+    assert T.populacao_vigente(pop).to_dict("records") == [{"id": 120005, "populacao_estimada": 100, "id_serie_anual": 2025}]
+    # mesmo id da linha da taxa de cobertura (município, ano) -> a mesma linha recebe as duas colunas
+    agg = pd.DataFrame({"ano": pd.array([2025], dtype="Int64"), "id_municipio": pd.array([120005], dtype="Int64"),
+                        "benef": [10], "populacao": [0]})
+    taxa = T.finalize_perfil_saude_publica(agg, pop)
+    assert taxa["id"].iloc[0] == serie.loc[2025, "id"]
+
+
+def test_sidra_pede_em_lotes_de_ate_8_periodos(monkeypatch):
+    from src import orchestrator as O
+    anos = [str(a) for a in range(2005, 2027)]  # 22 períodos, como o 6579
+    pedidos = []
+
+    def fake_get_json(ctx, url):
+        if url.endswith("/periodos"):
+            return [{"id": a} for a in anos]
+        lote = url.split("/periodos/")[1].split("/")[0].split("|")
+        pedidos.append(lote)
+        return [{"resultados": [{"series": [{"localidade": {"id": "1200050"}, "serie": {a: "10" for a in lote}}]}]}]
+
+    monkeypatch.setattr(O, "_get_json", fake_get_json)
+    cfg = {"url_populacao_periodos": "x/periodos", "url_populacao": "x/periodos/{periodos}/variaveis/9324"}
+    pop = O._get_sidra_serie(None, cfg)
+    assert [len(p) for p in pedidos] == [8, 8, 6]
+    assert sorted(pop["ano"]) == list(range(2005, 2027))
+
+
+def test_url_do_supabase_vira_psycopg2_com_ssl(monkeypatch):
+    from src import database as D
+    monkeypatch.setattr(D, "_load_dotenv", lambda: None)
+    monkeypatch.setenv("DATABASE_URL", "postgres://postgres.ref:s%40nha@aws-1-sa-east-1.pooler.supabase.com:5432/postgres")
+    url, args = D.engine_options(D.database_url())
+    assert url.drivername == "postgresql+psycopg2" and url.password == "s@nha"
+    assert args == {"sslmode": "require"}
+    assert D.engine_options("postgresql+psycopg2://u:p@localhost:55432/milton_pi")[1] == {}
+    assert D.engine_options("postgresql://u:p@h.supabase.com:5432/postgres?sslmode=verify-full")[1] == {}
+    with pytest.raises(RuntimeError, match="6543"):
+        D.engine_options("postgresql://u:p@aws-1-sa-east-1.pooler.supabase.com:6543/postgres")

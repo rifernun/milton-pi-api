@@ -85,7 +85,6 @@ class Context:
     base_url: str
     ano: int
     mes: int
-    id_serie_mensal: int
 
     @property
     def competencia(self) -> int:
@@ -128,17 +127,37 @@ def _get_json(ctx: Context, url: str):
         return resp.json()
 
 
+SIDRA_PERIODOS_POR_CHAMADA = 8  # 6579 com N6[all]: 9+ períodos por chamada respondem HTTP 500
+
+
+def _get_sidra_serie(ctx: Context, ds_cfg: dict) -> pd.DataFrame:
+    """Série histórica completa do SIDRA 6579, em lotes de períodos."""
+    periodos = [p["id"] for p in _get_json(ctx, ds_cfg["url_populacao_periodos"])]
+    partes = []
+    for i in range(0, len(periodos), SIDRA_PERIODOS_POR_CHAMADA):
+        lote = "|".join(periodos[i:i + SIDRA_PERIODOS_POR_CHAMADA])
+        partes.append(T.transform_sidra_populacao(_get_json(ctx, ds_cfg["url_populacao"].format(periodos=lote))))
+    pop = pd.concat(partes, ignore_index=True)
+    logger.info("[IBGE] SIDRA 6579: %d valores, anos %s", len(pop), sorted(pop["ano"].unique().tolist()))
+    return pop
+
+
 def _handle_ibge_localidades(ctx: Context, ds_cfg: dict) -> int:
     estados = T.transform_ibge_estados(_get_json(ctx, ds_cfg["url_estados"]))
     municipios = T.transform_ibge_municipios(_get_json(ctx, ds_cfg["url_municipios"]))
-    if ds_cfg.get("url_populacao"):
-        pop = T.transform_sidra_populacao(_get_json(ctx, ds_cfg["url_populacao"]))
-        pop = pop.sort_values("ano").drop_duplicates("id_municipio", keep="last")
-        municipios = municipios.merge(
-            pop[["id_municipio", "populacao"]].rename(columns={"id_municipio": "id", "populacao": "populacao_estimada"}),
-            on="id", how="left")
+    pop = _get_sidra_serie(ctx, ds_cfg) if ds_cfg.get("url_populacao") else None
+    if pop is not None:
+        municipios = municipios.merge(T.populacao_vigente(pop), on="id", how="left")
+        municipios = municipios.astype({"populacao_estimada": "Int64", "id_serie_anual": "Int64"})
+        ctx.loader.ensure_series_anuais(pop["ano"])
     ctx.loader.upsert("estado", estados)
-    return len(estados) + ctx.loader.upsert("municipio", municipios)
+    rows = len(estados) + ctx.loader.upsert("municipio", municipios)
+    if pop is not None:
+        # Série histórica por ano (instrucoes: população do município por ano)
+        serie = T.finalize_populacao_anual(pop)
+        ctx.loader.ensure_municipios(serie["id_municipio"])
+        rows += ctx.loader.upsert("perfil_saude_publica", serie)
+    return rows
 
 
 def _handle_painel_precificacao(ctx: Context, ds_cfg: dict) -> int:
@@ -197,21 +216,28 @@ def _handle_preco_faixa_etaria(ctx: Context, ds_cfg: dict) -> int:
 def _handle_rede_credenciada(ctx: Context, ds_cfg: dict) -> int:
     """~1.5 GB, um CSV por UF. Agrega cada UF em memória (chaves distintas,
     não linhas brutas) e grava; município pertence a uma única UF, então as
-    chaves não se repetem entre membros do ZIP."""
+    chaves não se repetem entre membros do ZIP. Só o snapshot do mesmo mês é
+    substituído: os meses anteriores ficam (histórico mensal do DER)."""
     rows = 0
-    ctx.loader.delete_where("rede_credenciada_sintetica", fonte_estimativa=T.REDE_FONTE)
+    limpas: set[int] = set()
     with ctx.sources(ds_cfg, T.REDE_CRED_COLS) as sources:
         for name, chunks in sources:
-            agg = T.Aggregator(["id_produto_saude", "id_municipio", "tipo_servico"], ["quantidade_estimada"])
+            agg = T.Aggregator(list(T.REDE_KEYS), list(T.REDE_QTD_COLS))
             for chunk in chunks:
                 agg.add(T.transform_rede_credenciada_chunk(chunk))
             df = T.finalize_rede_credenciada(agg.result())
             if df.empty:
                 continue
+            for comp in df["competencia"].unique():
+                serie = ctx.serie_from_yyyymm(int(comp))
+                if serie not in limpas:
+                    ctx.loader.delete_where("rede_credenciada_sintetica", fonte_estimativa=T.REDE_FONTE,
+                                            id_serie_mensal=serie)
+                    limpas.add(serie)
             df = ctx.loader.keep_known(df, "id_produto_saude", "produto_saude", label=name)
             ctx.loader.ensure_municipios(df["id_municipio"])
             n = ctx.loader.upsert("rede_credenciada_sintetica", df)
-            logger.info("[REDE] %s: %d linhas sintéticas", name, n)
+            logger.info("[REDE] %s: %d linhas sintéticas (séries %s)", name, n, sorted(limpas))
             rows += n
     return rows
 
@@ -299,8 +325,7 @@ def _run_dataset(ctx: Context, ds_cfg: dict) -> int:
 
 
 def _new_context(conn: Connection, http: requests.Session, base_url: str, ano: int, mes: int) -> Context:
-    serie = get_or_create_serie_mensal(conn, ano, mes)
-    return Context(Loader(conn), http, base_url, ano, mes, serie)
+    return Context(Loader(conn), http, base_url, ano, mes)
 
 
 def run_pipeline(
@@ -338,7 +363,8 @@ def run_pipeline(
     plan = [d for d in todos if not datasets or d["dataset"] in datasets]
     for d in plan:
         if d["dataset"] not in DATASET_HANDLERS:
-            summary["datasets"][d["dataset"]] = {"status": "SKIPPED", "rows": 0, "motivo": "sem tabela de destino no DDL"}
+            summary["datasets"][d["dataset"]] = {"status": "SKIPPED", "rows": 0,
+                                               "motivo": d.get("motivo", "sem handler na pipeline")}
     order = list(DATASET_HANDLERS)
     plan = sorted((d for d in plan if d["dataset"] in DATASET_HANDLERS), key=lambda d: order.index(d["dataset"]))
 

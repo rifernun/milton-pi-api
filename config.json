@@ -1,14 +1,10 @@
 {
     "projeto_integrador": {
-        "banco_de_dados": "PostgreSQL",
-        "linguagem_pipeline": "Python",
         "fontes_de_dados": [
             {
                 "id": "ans_pda",
                 "nome": "Portal de Dados Abertos - ANS",
                 "url_base": "https://dadosabertos.ans.gov.br/FTP/PDA/",
-                "tipo_conexao": "FTP_HTTP",
-                "formato_esperado": "CSV_ZIP",
                 "_comentario": "arquivo = regex do nome do arquivo no diretório; selecao = primeiro | todos | competencia (YYYYMM.zip mais recente <= competência)",
                 "datasets": [
                     {
@@ -62,11 +58,13 @@
                     },
                     {
                         "path": "operadoras_acreditadas/",
-                        "dataset": "operadora_acreditada"
+                        "dataset": "operadora_acreditada",
+                        "motivo": "sem tabela de destino no DER"
                     },
                     {
                         "path": "faixa_de_preco/",
-                        "dataset": "preco_faixa_etaria"
+                        "dataset": "preco_faixa_etaria",
+                        "motivo": "rel_faixa_de_preco.csv não tem ID_PLANO; o preço vem do VCM (valor_comercial_medio_municipio)"
                     },
                     {
                         "path": "painel_precificacao-031/",
@@ -75,26 +73,26 @@
                     },
                     {
                         "path": "beneficiarios_vinculos_tipo_contratacao_vda/",
-                        "dataset": "beneficiarios_vinculo_contratacao"
+                        "dataset": "beneficiarios_vinculo_contratacao",
+                        "motivo": "sem tabela de destino no DER"
                     },
                     {
                         "path": "servicos_opcionais_planos_saude/",
-                        "dataset": "servicos_opcionais"
+                        "dataset": "servicos_opcionais",
+                        "motivo": "sem tabela de destino no DER"
                     }
                 ]
             },
             {
                 "id": "ibge",
                 "nome": "IBGE - API de Localidades",
-                "url_base": "https://servicodados.ibge.gov.br/api/v1/localidades/",
-                "tipo_conexao": "API_REST",
-                "formato_esperado": "JSON",
                 "datasets": [
                     {
                         "dataset": "ibge_localidades",
                         "url_estados": "https://servicodados.ibge.gov.br/api/v1/localidades/estados",
                         "url_municipios": "https://servicodados.ibge.gov.br/api/v1/localidades/municipios",
-                        "url_populacao": "https://servicodados.ibge.gov.br/api/v3/agregados/6579/periodos/-1/variaveis/9324?localidades=N6[all]"
+                        "url_populacao_periodos": "https://servicodados.ibge.gov.br/api/v3/agregados/6579/periodos",
+                        "url_populacao": "https://servicodados.ibge.gov.br/api/v3/agregados/6579/periodos/{periodos}/variaveis/9324?localidades=N6[all]"
                     }
                 ]
             }

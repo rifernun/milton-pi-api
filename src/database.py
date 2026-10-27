@@ -6,7 +6,10 @@ constrói a URL de conexão e valida que o schema PostgreSQL existe e
 bate com o DDL definido em infra/init.sql.
 
 Regras:
-- Nunca cria banco ou tabelas — isso é responsabilidade do init.sql via Docker.
+- Nunca cria banco ou tabelas — isso é responsabilidade do infra/init.sql
+  (Docker ou Supabase).
+- Banco remoto (Supabase): SSL obrigatório e sem limite de tempo por comando
+  nem por transação ociosa, porque a carga baixa arquivos dentro da transação.
 - Falha explicitamente se a conexão ou schema estiver incorreto.
 - Porta padrão: 5432 (o Compose expõe 55432 no host; ver .env).
 """
@@ -14,25 +17,29 @@ Regras:
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
-from typing import Iterable
 
-from sqlalchemy import create_engine, inspect, text
-from sqlalchemy.engine import Engine
+from sqlalchemy import create_engine, event, inspect, text
+from sqlalchemy.engine import URL, Engine, make_url
+
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "db"}  # "db" = serviço do docker-compose
+SESSION_SETTINGS = "SET statement_timeout = 0; SET idle_in_transaction_session_timeout = 0"
 
 
 # Conjunto mínimo de tabelas/colunas esperado, derivado de infra/init.sql
 EXPECTED_SCHEMA: dict[str, set[str]] = {
     "estado": {"id", "sigla", "nome", "regiao"},
-    "municipio": {"id", "codigo_ibge", "nome", "id_estado"},
+    "municipio": {"id", "codigo_ibge", "nome", "id_estado", "populacao_estimada", "id_serie_anual"},
     "serie_temporal_anual": {"id", "ano"},
     "serie_temporal_mensal": {"id", "id_serie_anual", "ano", "mes", "competencia"},
     "operadora": {"id", "registro_ans", "cnpj", "razao_social", "modalidade"},
-    "produto_saude": {"id", "codigo_plano_ans", "id_operadora", "nome_plano"},
+    "produto_saude": {"id", "codigo_plano_ans", "id_operadora", "nome_plano", "abrangencia_geografica"},
     "abrangencia_plano": {"id_produto_saude", "id_municipio"},
     "preco_faixa_etaria": {"id", "id_produto_saude", "id_serie_mensal", "faixa_etaria", "valor_mensalidade"},
     "market_share": {"id", "id_municipio", "id_serie_mensal", "id_operadora", "total_beneficiarios"},
-    "rede_credenciada_sintetica": {"id", "id_produto_saude", "id_municipio", "tipo_servico", "quantidade_estimada"},
+    "rede_credenciada_sintetica": {"id", "id_produto_saude", "id_municipio", "id_serie_mensal", "qtd_hospitais",
+                                   "qtd_pronto_atendimento", "qtd_laboratorios", "qtd_consultorios"},
 }
 
 
@@ -57,7 +64,8 @@ def database_url() -> str:
 
     url = os.getenv("DATABASE_URL")
     if url:
-        return url
+        # Supabase entrega postgresql:// (ou postgres://); o driver é sempre psycopg2.
+        return re.sub(r"^postgres(?:ql)?(?:\+psycopg2)?://", "postgresql+psycopg2://", url)
 
     required = ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
     missing = [v for v in required if not os.getenv(v)]
@@ -76,15 +84,37 @@ def database_url() -> str:
     return f"postgresql+psycopg2://{user}:{password}@{host}:{port}/{db}"
 
 
+def engine_options(url: str) -> tuple[URL, dict]:
+    """URL validada + connect_args. Banco remoto sem sslmode recebe require."""
+    parsed = make_url(url)
+    if parsed.port == 6543:
+        raise RuntimeError(
+            "Porta 6543 é o transaction mode do Supabase, que não mantém a sessão "
+            "(SET, transação longa). Use a conexão direta ou o session pooler (porta 5432)."
+        )
+    connect_args = {}
+    if parsed.host not in LOCAL_HOSTS and "sslmode" not in parsed.query:
+        connect_args["sslmode"] = "require"
+    return parsed, connect_args
+
+
 def create_db_engine() -> Engine:
     """Cria e retorna um Engine PostgreSQL com pool_pre_ping."""
-    url = database_url()
+    url, connect_args = engine_options(database_url())
     # A pipeline usa uma conexão por vez; pool pequeno evita conexões ociosas.
-    engine = create_engine(url, pool_pre_ping=True, pool_size=1, max_overflow=1)
+    engine = create_engine(url, pool_pre_ping=True, pool_size=1, max_overflow=1, connect_args=connect_args)
     if engine.dialect.name != "postgresql":
         raise RuntimeError(
             "A pipeline exige PostgreSQL. Dialeto detectado: " + engine.dialect.name
         )
+
+    @event.listens_for(engine, "connect")
+    def _session_settings(dbapi_conn, _record) -> None:
+        # Supabase limita cada comando a 2 min por padrão.
+        with dbapi_conn.cursor() as cur:
+            cur.execute(SESSION_SETTINGS)
+        dbapi_conn.commit()
+
     return engine
 
 

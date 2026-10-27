@@ -11,7 +11,6 @@ Cabeçalhos reais conferidos nos arquivos publicados no PDA da ANS.
 
 from __future__ import annotations
 
-import re
 from typing import Optional, Sequence
 
 import pandas as pd
@@ -141,7 +140,7 @@ def transform_operadora(df: pd.DataFrame, situacao: str = "ATIVA") -> pd.DataFra
 PRODUTO_SAUDE_COLS = (
     "ID_PLANO", "CD_PLANO", "NM_PLANO", "REGISTRO_OPERADORA", "RAZAO_SOCIAL",
     "GR_MODALIDADE", "CONTRATACAO", "SGMT_ASSISTENCIAL", "COBERTURA",
-    "FATOR_MODERADOR", "SITUACAO_PLANO",
+    "ABRANGENCIA_COBERTURA", "FATOR_MODERADOR", "SITUACAO_PLANO",
 )
 
 
@@ -162,6 +161,7 @@ def transform_produto_saude(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFram
         "tipo_contratacao": _str(df["CONTRATACAO"]),
         "segmentacao": _str(df["SGMT_ASSISTENCIAL"]),
         "cobertura": _str(df["COBERTURA"]),
+        "abrangencia_geografica": _str(df["ABRANGENCIA_COBERTURA"]),  # instrucoes.md § PLANO_SAUDE
         "possui_copart": fator.str.contains("COPARTICIPA", na=False).where(fator.notna()),
         "ativo": situacao.str.startswith("ATIVO").where(situacao.notna()),
     })
@@ -210,22 +210,6 @@ FAIXAS_ANS = {
     6: "39-43", 7: "44-48", 8: "49-53", 9: "54-58", 10: "59+",
 }
 
-_FAIXA_RE = re.compile(r"(\d{1,3})\s*(?:a|até|-)\s*(\d{1,3})", re.IGNORECASE)
-_FAIXA_PLUS_RE = re.compile(r"(\d{1,3})\s*(?:ou\s+mais|\+)", re.IGNORECASE)
-
-
-def _sanitize_faixa(raw: str) -> str:
-    """Normaliza faixa etária textual ('00 a 18 anos') para 'XX-YY' via regex."""
-    raw = str(raw).strip()
-    m = _FAIXA_RE.search(raw)
-    if m:
-        return f"{int(m.group(1))}-{int(m.group(2))}"
-    m = _FAIXA_PLUS_RE.search(raw)
-    if m:
-        return f"{int(m.group(1))}+"
-    return raw[:20]
-
-
 def transform_vcm_chunk(df: pd.DataFrame) -> pd.DataFrame:
     """Chunk -> parciais (id_produto_saude, cd_faixa, soma, n) para `Aggregator`."""
     out = pd.DataFrame({
@@ -259,40 +243,46 @@ def finalize_preco_faixa_etaria(agg: pd.DataFrame, id_serie_mensal: int) -> pd.D
 # um CSV por UF). Lógica SQL do instrucoes.md aplicada por chunk.
 # ---------------------------------------------------------------------------
 
-REDE_CRED_COLS = ("ID_PLANO", "CD_MUNICIPIO", "DE_CLAS_ESTB_SAUDE", "DE_TIPO_PRESTADOR")
+REDE_CRED_COLS = ("ID_PLANO", "CD_MUNICIPIO", "DE_CLAS_ESTB_SAUDE", "DE_TIPO_PRESTADOR", "DT_ATUALIZACAO")
 REDE_FONTE = "ANS_PRESTADORES_HOSPITALARES"
 
 
+REDE_KEYS = ("competencia", "id_produto_saude", "id_municipio")
+REDE_QTD_COLS = ("qtd_hospitais", "qtd_pronto_atendimento", "qtd_laboratorios", "qtd_consultorios")
+
+
 def transform_rede_credenciada_chunk(df: pd.DataFrame) -> pd.DataFrame:
-    """Chunk bruto -> (id_produto_saude, id_municipio, tipo_servico, quantidade_estimada)."""
+    """Chunk bruto -> (competencia, id_produto_saude, id_municipio, qtd_*) no formato do DER.
+
+    Mesmo SELECT do instrucoes.md: todo par (plano, município) presente no
+    arquivo vira uma linha, ainda que nenhum dos quatro tipos case.
+    O arquivo não tem competência; DT_ATUALIZACAO ("data da última atualização
+    do conjunto de dados", dicionário ANS) dá o mês do snapshot (YYYYMM).
+    """
     clas = _str(df["DE_CLAS_ESTB_SAUDE"]).str.upper().fillna("")
     tipo = _str(df["DE_TIPO_PRESTADOR"]).str.upper().fillna("")
     flags = pd.DataFrame({
+        "competencia": _int(_str(df["DT_ATUALIZACAO"]).str.slice(0, 7).str.replace("-", "", regex=False)),
         "id_produto_saude": _int(df["ID_PLANO"]),
         "id_municipio": _int(df["CD_MUNICIPIO"]),
-        "HOSPITAL": clas.str.contains("HOSPITAL", regex=False).astype("int32"),
-        "PRONTO_ATENDIMENTO": clas.str.contains("PRONTO ATENDIMENTO", regex=False).astype("int32"),
-        "LABORATORIO": clas.str.contains("LABORATORIO", regex=False).astype("int32"),
-        "CONSULTORIO": tipo.str.contains("CONSULTORIO", regex=False).astype("int32"),
-    }).dropna(subset=["id_produto_saude", "id_municipio"])
+        "qtd_hospitais": clas.str.contains("HOSPITAL", regex=False).astype("int32"),
+        "qtd_pronto_atendimento": clas.str.contains("PRONTO ATENDIMENTO", regex=False).astype("int32"),
+        "qtd_laboratorios": clas.str.contains("LABORATORIO", regex=False).astype("int32"),
+        "qtd_consultorios": tipo.str.contains("CONSULTORIO", regex=False).astype("int32"),
+    }).dropna(subset=["competencia", "id_produto_saude", "id_municipio"])
     if flags.empty:
         return pd.DataFrame()
-
-    grouped = flags.groupby(["id_produto_saude", "id_municipio"], as_index=False).sum()
-    long = grouped.melt(
-        id_vars=["id_produto_saude", "id_municipio"],
-        var_name="tipo_servico",
-        value_name="quantidade_estimada",
-    )
-    return long[long["quantidade_estimada"] > 0].reset_index(drop=True)
+    return flags.groupby(list(REDE_KEYS), as_index=False)[list(REDE_QTD_COLS)].sum()
 
 
 def finalize_rede_credenciada(agg: pd.DataFrame) -> pd.DataFrame:
+    """`competencia` (YYYYMM) vira o id da série mensal, como em market_share."""
     if agg.empty:
         return agg
     out = agg.copy()
+    out["id_serie_mensal"] = out["competencia"].astype("int64")
     out["fonte_estimativa"] = REDE_FONTE
-    out["id"] = stable_id(out, ["id_produto_saude", "id_municipio", "tipo_servico"])
+    out["id"] = stable_id(out, ["id_produto_saude", "id_municipio", "id_serie_mensal"])
     return out
 
 
@@ -411,6 +401,32 @@ def transform_sidra_populacao(data: list[dict]) -> pd.DataFrame:
             if str(valor).isdigit():
                 rows.append((cod // 10, int(ano), int(valor)))
     return pd.DataFrame(rows, columns=["id_municipio", "ano", "populacao"])
+
+
+def finalize_populacao_anual(pop: pd.DataFrame) -> pd.DataFrame:
+    """Série histórica do SIDRA 6579 -> perfil_saude_publica.populacao_estimada
+    por (município, ano). Mesmo id de finalize_perfil_saude_publica, então a
+    taxa de cobertura e a população do mesmo ano caem na mesma linha."""
+    if pop.empty:
+        return pd.DataFrame()
+    out = pd.DataFrame({
+        "id_municipio": pop["id_municipio"].astype("int64"),
+        "id_serie_anual": pop["ano"].astype("int64"),
+        "populacao_estimada": pop["populacao"].astype("int64"),
+    })
+    out["id"] = stable_id(out, ["id_municipio", "id_serie_anual"])
+    return out
+
+
+def populacao_vigente(pop: pd.DataFrame) -> pd.DataFrame:
+    """Último ano publicado de cada município -> municipio.populacao_estimada
+    + id_serie_anual (relação "vigência" do DER)."""
+    ultimo = pop.sort_values("ano").drop_duplicates("id_municipio", keep="last")
+    return pd.DataFrame({
+        "id": ultimo["id_municipio"].astype("int64"),
+        "populacao_estimada": ultimo["populacao"].astype("int64"),
+        "id_serie_anual": ultimo["ano"].astype("int64"),
+    })
 
 
 # ---------------------------------------------------------------------------
