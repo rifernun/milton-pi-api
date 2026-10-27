@@ -35,7 +35,7 @@ PostgreSQL (FASE 02)       ← schema definido em infra/init.sql
 
 - Docker & Docker Compose
 - Python 3.11+
-- `.env` na raiz (já fornecido)
+- `.env` na raiz, copiado de `.env.example`
 
 ---
 
@@ -87,18 +87,16 @@ Todos os CSVs são lidos em chunks de 1000 registros (sobrescrevível via `PIPEL
 Por padrão a competência inteira roda em um único `BEGIN ... COMMIT`; qualquer falha (download, ZIP, carga) faz `ROLLBACK` de tudo e o status é `ERROR`. Com `--transacao-por-dataset` cada dataset tem sua própria transação e o status pode ser `PARTIAL`.
 
 ### Séries Temporais
-Toda execução registra a competência mensal em `serie_temporal_mensal` antes de qualquer carga de dados (conforme instrucoes.md, regra 1).
+Cada arquivo baixado registra em `serie_temporal_mensal` o mês do próprio dado (instrucoes.md, regra 1; ver "Períodos"). Não se cria série para a competência da linha de comando se não houver dado dela.
 
 ### Sanitização de Faixas Etárias
-A coluna `FAIXA_ETARIA` é normalizada via Regex de `"0 a 18 anos"` para `"0-18"` (instrucoes.md, regra 3).
-
-Os códigos `CD_FAIXA_ETARIA` 1..10 do PDA 054 são mapeados para as faixas padrão da RN 63/2003 (`0-18` … `59+`).
+Os códigos `CD_FAIXA_ETARIA` 1..10 do PDA 054 são mapeados para as faixas padrão da RN 63/2003 (`0-18` … `59+`), e uma Regex quebra a faixa em `faixa_etaria_inicial` e `faixa_etaria_final` (instrucoes.md, regra 3; `59+` fica sem fim).
 
 ### Preço por faixa etária
 O VCM do PDA 054 é publicado por município; como `preco_faixa_etaria` não tem município, grava-se a média do VCM por `(plano, faixa)` da competência. É usado o `YYYYMM.zip` mais recente que não ultrapassa a competência.
 
 ### Rede Credenciada Sintética
-O arquivo de prestadores hospitalares é agregado por `(id_plano, cd_municipio, tipo_servico)` com contagem sintética de hospitais, PAs, laboratórios e consultórios — nunca salva os registros brutos (instrucoes.md). Cada UF é agregada inteira antes da gravação, e o snapshot anterior da fonte é substituído na mesma transação.
+O arquivo de prestadores hospitalares é agregado por `(id_plano, cd_municipio, id_serie_mensal)`, no formato do DER: uma linha com `qtd_hospitais`, `qtd_pronto_atendimento`, `qtd_laboratorios` e `qtd_consultorios` (SELECT do instrucoes.md). Nunca salva os registros brutos. Cada UF é agregada inteira antes da gravação; só o snapshot do mesmo mês é substituído, e os meses anteriores ficam como histórico.
 
 ### Market share
 Contagem de beneficiários ativos (`sib_ativo_[UF].zip`) por `(operadora, município)`; `percentual_market_share` = beneficiários da operadora ÷ total do município (0..1).
@@ -107,7 +105,7 @@ Contagem de beneficiários ativos (`sib_ativo_[UF].zip`) por `(operadora, munic�
 O PDA 047 é por município/ano, sem operadora, então vai para `perfil_saude_publica.taxa_cobertura_plano_saude` (= Σ beneficiários ÷ Σ população) e `populacao_estimada`.
 
 ### Idempotência
-As tabelas fato só têm `id` como PK, então o `id` é derivado (hash determinístico) da chave natural e as cargas usam `INSERT ... ON CONFLICT`. Snapshots por competência (`preco_faixa_etaria`, `market_share`) e por fonte (`rede_credenciada_sintetica`) são apagados e regravados na mesma transação. Executar novamente produz o mesmo estado final.
+As tabelas fato só têm `id` como PK, então o `id` é derivado (hash determinístico) da chave natural e as cargas usam `INSERT ... ON CONFLICT`. Snapshots por competência (`preco_faixa_etaria`, `market_share`, `rede_credenciada_sintetica`) são apagados e regravados na mesma transação. Executar novamente produz o mesmo estado final.
 
 ### Integridade referencial
 Linhas que referenciam plano/operadora inexistente são descartadas (contagem no log em `-v`). Operadoras canceladas citadas no PDA 008 são criadas com os dados do próprio arquivo. Municípios ausentes são criados apenas com o código IBGE (instrucoes.md, regra 4); o dataset `geografia` (PDA 054) preenche nome e UF.
@@ -116,15 +114,21 @@ Linhas que referenciam plano/operadora inexistente são descartadas (contagem no
 
 ## Variáveis de Ambiente (`.env`)
 
-```env
-POSTGRES_USER=postgres
-POSTGRES_PASSWORD=1234567890
-POSTGRES_DB=milton_pi
-POSTGRES_PORT=55432
-# Opcionais
-# POSTGRES_HOST=localhost
-# PIPELINE_CHUNK_SIZE=1000
-```
+Modelo em `.env.example` (copiar para `.env`, que fica fora do git). `DATABASE_URL`, se definida, tem prioridade sobre `POSTGRES_*`. Para hosts remotos a pipeline liga `sslmode=require` e desliga `statement_timeout` e `idle_in_transaction_session_timeout` na sessão, porque a carga baixa arquivos dentro da transação.
+
+---
+
+## Supabase
+
+1. **Plano:** o banco completo tem ~4 GB (28 mi de linhas). O Free tem 500 MB e vira somente leitura; é preciso o **Pro** (8 GB de disco incluídos) ou carregar só parte dos datasets.
+2. **Conexão:** em *Connect*, copiar a **Session pooler** (IPv4, porta 5432) e pôr no `.env`:
+   `DATABASE_URL=postgresql://postgres.<project-ref>:<senha>@aws-<n>-<regiao>.pooler.supabase.com:5432/postgres`.
+   A conexão direta (`db.<ref>.supabase.co`) é só IPv6, e a porta 6543 (transaction mode) é recusada pela pipeline. Senha com `@ : / #` vai percent-encoded.
+3. **Schema:** `bash infra/supabase_setup.sh` aplica `infra/init.sql` (idempotente, com RLS em todas as tabelas: a Data API não lê nada sem policies; a pipeline conecta como `postgres`, que ignora RLS).
+4. **Dados**, uma das duas:
+   - copiar o banco local já carregado: `bash infra/supabase_setup.sh --copiar` (só para destino vazio; usa `pg_dump --data-only` do container);
+   - ou rodar a pipeline direto no Supabase: `python -m src.orchestrator 2026 10` (1h30–2h).
+5. **Agendamento (RNF03):** `.github/workflows/etl.yml` roda todo dia à meia-noite de Brasília; criar o secret `DATABASE_URL` no GitHub. Sem o secret, o job só roda os testes.
 
 ---
 
@@ -144,7 +148,7 @@ POSTGRES_PORT=55432
 | `painel_precificacao` | `painel_precificacao-031/` | `produto_saude.nota_sinistralidade_media` (média de PCT_DESP_ASS) |
 | `taxa_cobertura` | `taxa_de_cobertura_de_planos_de_saude-047/` + população SIDRA do mesmo ano | `perfil_saude_publica` |
 
-`operadora_acreditada`, `preco_faixa_etaria` (`rel_faixa_de_preco.csv` não tem `ID_PLANO`), `beneficiarios_vinculo_contratacao` e `servicos_opcionais` ficam como `SKIPPED`: não há tabela/coluna de destino no DDL. Nada é baixado para eles.
+`operadora_acreditada`, `preco_faixa_etaria` (`rel_faixa_de_preco.csv` não tem `ID_PLANO`), `beneficiarios_vinculo_contratacao` e `servicos_opcionais` ficam como `SKIPPED`, com o motivo no campo `motivo` do config.json (os três primeiros não têm tabela no DER). Nada é baixado para eles.
 
 ---
 
@@ -154,7 +158,9 @@ Os logs vão para `logs/pipeline.log` (rotativo, 5 MB × 3) e para o stdout.
 
 ## Períodos
 
-Cada fato é gravado na série temporal do **próprio dado**, não na competência passada na linha de comando: o market share usa o `ID_TEMPO_COMPETENCIA` do SIB, e o preço usa o `YYYYMM` do arquivo do PDA 054.
+Cada fato é gravado na série temporal do **próprio dado**, não na competência passada na linha de comando: o market share usa o `ID_TEMPO_COMPETENCIA` do SIB, o preço usa o `YYYYMM` do arquivo do PDA 054 e a rede credenciada usa o mês do `DT_ATUALIZACAO` (data do snapshot; o arquivo não tem competência).
+
+A população vem do SIDRA 6579 com a série histórica inteira (2001–2026, sem 2007, 2010, 2022 e 2023, que o IBGE não estima nessa tabela). Cada ano fica em `perfil_saude_publica.populacao_estimada` por `(id_municipio, id_serie_anual)`, e `municipio.populacao_estimada` guarda o último ano, indicado em `municipio.id_serie_anual`. O SIDRA responde HTTP 500 a partir de 9 períodos por chamada, por isso os pedidos vão em lotes de 8.
 
 ## Migrações
 
@@ -163,3 +169,11 @@ Cada fato é gravado na série temporal do **próprio dado**, não na competênc
 ```bash
 docker exec -i milton_postgres psql -U postgres -d milton_pi < infra/migrations/001_conformidade_der.sql
 ```
+
+`infra/migrations/002_der_produto_rede_populacao.sql` traz a segunda leva: `produto_saude.abrangencia_geografica` (← `ABRANGENCIA_COBERTURA` do PDA 008), as colunas do DER na rede credenciada (`id_serie_mensal` e as quatro `qtd_*`) e `municipio.id_serie_anual`. As colunas antigas `tipo_servico` e `quantidade_estimada` continuam no schema, mas deixam de ser preenchidas.
+
+```bash
+docker exec -i milton_postgres psql -U postgres -d milton_pi < infra/migrations/002_der_produto_rede_populacao.sql
+```
+
+Ela também apaga as linhas da rede no formato antigo e remove as colunas `tipo_servico`, `especialidade` e `quantidade_estimada`, que não estão no DER (rodar a carga da rede logo depois). `infra/migrations/003_rls.sql` liga o RLS em todas as tabelas. Instalações novas não precisam de migrações: o `infra/init.sql` já traz o schema final.
