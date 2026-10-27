@@ -1,0 +1,2 @@
+# bash não aceita CRLF (core.autocrlf=true no Windows)
+*.sh text eol=lf

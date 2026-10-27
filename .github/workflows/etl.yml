@@ -1,22 +1,36 @@
 name: Scheduled ETL
 
+# RNF03 (prompts/Fase5_Automacao_Logs.md): execução agendada, diária à meia-noite.
+# Grava no banco do secret DATABASE_URL (Supabase, session pooler porta 5432).
 on:
   schedule:
-    - cron: '0 0 * * *' # daily at midnight UTC
+    - cron: '0 3 * * *' # 00:00 em Brasília (UTC-3)
+  workflow_dispatch:
 
 jobs:
   run-etl:
     runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      PIPELINE_CHUNK_SIZE: '100000'
     steps:
       - uses: actions/checkout@v4
-      - name: Set up Python
-        uses: actions/setup-python@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.12'
+          cache: pip
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+        run: pip install -r requirements.txt
+      - name: Unit tests
+        run: python -m pytest src/tests.py -q
       - name: Run orchestrator
-        run: |
-          python -m src.orchestrator
+        if: env.DATABASE_URL != ''
+        run: python -m src.orchestrator
+      - name: Upload log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pipeline-log
+          path: logs/pipeline.log
+          if-no-files-found: ignore
