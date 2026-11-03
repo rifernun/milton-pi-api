@@ -7,8 +7,8 @@ bate com o DDL definido em infra/init.sql.
 
 Regras:
 - Nunca cria banco ou tabelas — isso é responsabilidade do infra/init.sql
-  (Docker ou Supabase).
-- Banco remoto (Supabase): SSL obrigatório e sem limite de tempo por comando
+  (Docker ou infra/db_setup.sh no banco remoto).
+- Banco remoto (AWS RDS): SSL obrigatório e sem limite de tempo por comando
   nem por transação ociosa, porque a carga baixa arquivos dentro da transação.
 - Falha explicitamente se a conexão ou schema estiver incorreto.
 - Porta padrão: 5432 (o Compose expõe 55432 no host; ver .env).
@@ -64,7 +64,7 @@ def database_url() -> str:
 
     url = os.getenv("DATABASE_URL")
     if url:
-        # Supabase entrega postgresql:// (ou postgres://); o driver é sempre psycopg2.
+        # Provedores entregam postgresql:// (ou postgres://); o driver é sempre psycopg2.
         return re.sub(r"^postgres(?:ql)?(?:\+psycopg2)?://", "postgresql+psycopg2://", url)
 
     required = ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
@@ -87,11 +87,6 @@ def database_url() -> str:
 def engine_options(url: str) -> tuple[URL, dict]:
     """URL validada + connect_args. Banco remoto sem sslmode recebe require."""
     parsed = make_url(url)
-    if parsed.port == 6543:
-        raise RuntimeError(
-            "Porta 6543 é o transaction mode do Supabase, que não mantém a sessão "
-            "(SET, transação longa). Use a conexão direta ou o session pooler (porta 5432)."
-        )
     connect_args = {}
     if parsed.host not in LOCAL_HOSTS and "sslmode" not in parsed.query:
         connect_args["sslmode"] = "require"
@@ -110,7 +105,7 @@ def create_db_engine() -> Engine:
 
     @event.listens_for(engine, "connect")
     def _session_settings(dbapi_conn, _record) -> None:
-        # Supabase limita cada comando a 2 min por padrão.
+        # Bancos gerenciados podem limitar o tempo por comando (parameter group); a carga não pode cair no meio.
         with dbapi_conn.cursor() as cur:
             cur.execute(SESSION_SETTINGS)
         dbapi_conn.commit()

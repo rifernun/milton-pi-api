@@ -1,5 +1,5 @@
 -- Schema da pipeline (DER v3 do cliente: docs/miltonpiv3.drawio(1).png).
--- Instalação nova: Docker (docker-entrypoint-initdb.d) ou Supabase (psql "$DATABASE_URL" -f infra/init.sql).
+-- Instalação nova: Docker (docker-entrypoint-initdb.d) ou banco remoto, como o RDS (bash infra/db_setup.sh).
 -- Idempotente. Bancos criados antes desta versão: aplicar infra/migrations/ em ordem.
 
 -- 1. Estado
@@ -171,21 +171,3 @@ CREATE TABLE IF NOT EXISTS feedback_usuario (
     util BOOLEAN,
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
-
--- Supabase expõe o schema public pela Data API (anon key). RLS ligado e sem
--- policies = API sem acesso; a pipeline conecta como postgres (dono, bypassrls).
--- Ver infra/migrations/003_rls.sql.
-ALTER TABLE estado ENABLE ROW LEVEL SECURITY;
-ALTER TABLE serie_temporal_anual ENABLE ROW LEVEL SECURITY;
-ALTER TABLE municipio ENABLE ROW LEVEL SECURITY;
-ALTER TABLE serie_temporal_mensal ENABLE ROW LEVEL SECURITY;
-ALTER TABLE operadora ENABLE ROW LEVEL SECURITY;
-ALTER TABLE produto_saude ENABLE ROW LEVEL SECURITY;
-ALTER TABLE abrangencia_plano ENABLE ROW LEVEL SECURITY;
-ALTER TABLE preco_faixa_etaria ENABLE ROW LEVEL SECURITY;
-ALTER TABLE market_share ENABLE ROW LEVEL SECURITY;
-ALTER TABLE rede_credenciada_sintetica ENABLE ROW LEVEL SECURITY;
-ALTER TABLE perfil_saude_publica ENABLE ROW LEVEL SECURITY;
-ALTER TABLE usuario ENABLE ROW LEVEL SECURITY;
-ALTER TABLE historico_busca ENABLE ROW LEVEL SECURITY;
-ALTER TABLE feedback_usuario ENABLE ROW LEVEL SECURITY;

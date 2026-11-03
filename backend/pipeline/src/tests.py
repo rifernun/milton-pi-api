@@ -293,14 +293,12 @@ def test_sidra_pede_em_lotes_de_ate_8_periodos(monkeypatch):
     assert sorted(pop["ano"]) == list(range(2005, 2027))
 
 
-def test_url_do_supabase_vira_psycopg2_com_ssl(monkeypatch):
+def test_url_do_rds_vira_psycopg2_com_ssl(monkeypatch):
     from src import database as D
     monkeypatch.setattr(D, "_load_dotenv", lambda: None)
-    monkeypatch.setenv("DATABASE_URL", "postgres://postgres.ref:s%40nha@aws-1-sa-east-1.pooler.supabase.com:5432/postgres")
+    monkeypatch.setenv("DATABASE_URL", "postgres://milton:s%40nha@milton-pi.abc123.sa-east-1.rds.amazonaws.com:5432/milton_pi")
     url, args = D.engine_options(D.database_url())
     assert url.drivername == "postgresql+psycopg2" and url.password == "s@nha"
     assert args == {"sslmode": "require"}
     assert D.engine_options("postgresql+psycopg2://u:p@localhost:55432/milton_pi")[1] == {}
-    assert D.engine_options("postgresql://u:p@h.supabase.com:5432/postgres?sslmode=verify-full")[1] == {}
-    with pytest.raises(RuntimeError, match="6543"):
-        D.engine_options("postgresql://u:p@aws-1-sa-east-1.pooler.supabase.com:6543/postgres")
+    assert D.engine_options("postgresql://u:p@h.rds.amazonaws.com:5432/milton_pi?sslmode=verify-full")[1] == {}

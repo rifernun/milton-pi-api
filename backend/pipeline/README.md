@@ -35,7 +35,9 @@ PostgreSQL (FASE 02)       ← schema definido em infra/init.sql
 
 - Docker & Docker Compose
 - Python 3.11+
-- `.env` na raiz, copiado de `.env.example`
+- `.env` nesta pasta, copiado de `.env.example`
+
+Todos os comandos abaixo rodam em `backend/pipeline`. As regras do cliente citadas (`instrucoes.md`, prompts das fases) ficam em `docs/` na raiz do repositório.
 
 ---
 
@@ -118,17 +120,18 @@ Modelo em `.env.example` (copiar para `.env`, que fica fora do git). `DATABASE_U
 
 ---
 
-## Supabase
+## AWS (RDS PostgreSQL)
 
-1. **Plano:** o banco completo tem ~4 GB (28 mi de linhas). O Free tem 500 MB e vira somente leitura; é preciso o **Pro** (8 GB de disco incluídos) ou carregar só parte dos datasets.
-2. **Conexão:** em *Connect*, copiar a **Session pooler** (IPv4, porta 5432) e pôr no `.env`:
-   `DATABASE_URL=postgresql://postgres.<project-ref>:<senha>@aws-<n>-<regiao>.pooler.supabase.com:5432/postgres`.
-   A conexão direta (`db.<ref>.supabase.co`) é só IPv6, e a porta 6543 (transaction mode) é recusada pela pipeline. Senha com `@ : / #` vai percent-encoded.
-3. **Schema:** `bash infra/supabase_setup.sh` aplica `infra/init.sql` (idempotente, com RLS em todas as tabelas: a Data API não lê nada sem policies; a pipeline conecta como `postgres`, que ignora RLS).
-4. **Dados**, uma das duas:
-   - copiar o banco local já carregado: `bash infra/supabase_setup.sh --copiar` (só para destino vazio; usa `pg_dump --data-only` do container);
-   - ou rodar a pipeline direto no Supabase: `python -m src.orchestrator 2026 10` (1h30–2h).
-5. **Agendamento (RNF03):** `.github/workflows/etl.yml` roda todo dia à meia-noite de Brasília; criar o secret `DATABASE_URL` no GitHub. Sem o secret, o job só roda os testes. O GitHub só agenda workflows do branch padrão (`prototype`), então o agendamento começa quando o `etl.yml` chegar lá.
+1. **Custo:** `db.t4g.micro` + 20 GB gp3 (o banco tem ~4 GB). Contas novas ganham até US$ 200 de crédito por 6 meses no plano Free; depois disso, ~US$ 14/mês em us-east-1 ou ~US$ 30/mês em sa-east-1 (estimativa; confirmar no AWS Pricing Calculator).
+2. **Criar o banco** (precisa da VPC padrão da conta; `AllowedCidr` = seu IP, em checkip.amazonaws.com):
+   ```bash
+   aws cloudformation deploy --stack-name milton-pi --template-file infra/aws/rds.yml      --capabilities CAPABILITY_IAM      --parameter-overrides DBPassword=<16+ letras e números> AllowedCidr=<seu-ip>/32
+   aws cloudformation describe-stacks --stack-name milton-pi --query "Stacks[0].Outputs"
+   ```
+   Se a conta já tiver o provedor OIDC do GitHub, acrescente `CreateGitHubOidcProvider=false`. O banco é Postgres 17, com SSL obrigatório, criptografado, backup de 7 dias, proteção contra exclusão e snapshot se a stack for apagada.
+3. **Conexão:** a saída `DatabaseUrl`, com a senha, vai para o `.env` como `DATABASE_URL` (modelo em `.env.example`).
+4. **Schema e dados:** `bash infra/db_setup.sh` aplica `infra/init.sql` (idempotente). Para levar o banco local já carregado: `bash infra/db_setup.sh --copiar` (só para destino vazio; uma transação; ~1 h para 3,9 GB numa base local, mais pela internet). Outra opção é rodar a pipeline direto no RDS: `python -m src.orchestrator 2026 10` (1h30–2h).
+5. **Agendamento (RNF03):** `.github/workflows/etl.yml` roda todo dia à meia-noite de Brasília. No GitHub (*Settings → Secrets and variables → Actions*): secret `DATABASE_URL`; variáveis `AWS_ROLE_ARN` (saída `CiRoleArn`), `RDS_SECURITY_GROUP_ID` (saída `SecurityGroupId`) e `AWS_REGION`. O job libera o IP do runner no security group só durante a carga e revoga no fim. Sem o secret, só roda os testes. O GitHub só agenda workflows do branch padrão, então o agendamento vale a partir de quando o `etl.yml` estiver nele.
 
 ---
 
@@ -170,10 +173,8 @@ A população vem do SIDRA 6579 com a série histórica inteira (2001–2026, se
 docker exec -i milton_postgres psql -U postgres -d milton_pi < infra/migrations/001_conformidade_der.sql
 ```
 
-`infra/migrations/002_der_produto_rede_populacao.sql` traz a segunda leva: `produto_saude.abrangencia_geografica` (← `ABRANGENCIA_COBERTURA` do PDA 008), as colunas do DER na rede credenciada (`id_serie_mensal` e as quatro `qtd_*`) e `municipio.id_serie_anual`. As colunas antigas `tipo_servico` e `quantidade_estimada` continuam no schema, mas deixam de ser preenchidas.
-
-```bash
+`infra/migrations/002_der_produto_rede_populacao.sql` traz a segunda leva: `produto_saude.abrangencia_geografica` (← `ABRANGENCIA_COBERTURA` do PDA 008), as colunas do DER na rede credenciada (`id_serie_mensal` e as quatro `qtd_*`) e `municipio.id_serie_anual`. ```bash
 docker exec -i milton_postgres psql -U postgres -d milton_pi < infra/migrations/002_der_produto_rede_populacao.sql
 ```
 
-Ela também apaga as linhas da rede no formato antigo e remove as colunas `tipo_servico`, `especialidade` e `quantidade_estimada`, que não estão no DER (rodar a carga da rede logo depois). `infra/migrations/003_rls.sql` liga o RLS em todas as tabelas. Instalações novas não precisam de migrações: o `infra/init.sql` já traz o schema final.
+Ela também apaga as linhas da rede no formato antigo e remove as colunas `tipo_servico`, `especialidade` e `quantidade_estimada`, que não estão no DER (rodar a carga da rede logo depois). Instalações novas não precisam de migrações: o `infra/init.sql` já traz o schema final.
