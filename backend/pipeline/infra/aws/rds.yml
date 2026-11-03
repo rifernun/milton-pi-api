@@ -67,6 +67,9 @@ Resources:
       PubliclyAccessible: true
       VPCSecurityGroups: [!GetAtt DBSecurityGroup.GroupId]
       BackupRetentionPeriod: 7
+      # UTC, depois da carga diária (03:00 UTC, até 5 h): reinício de manutenção não derruba a transação
+      PreferredBackupWindow: '09:00-09:30'
+      PreferredMaintenanceWindow: 'sun:10:00-sun:10:30'
       DeletionProtection: true
 
   GitHubOidcProvider:

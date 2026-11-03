@@ -21,7 +21,7 @@ services:
       retries: 5
 
   app:
-    image: python:3.11-slim
+    image: python:3.14-slim
     container_name: milton_app
     depends_on:
       db:

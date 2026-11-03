@@ -8,6 +8,9 @@ on:
     - cron: '0 3 * * *' # 00:00 em Brasília (UTC-3)
   workflow_dispatch:
 
+concurrency:
+  group: etl # disparo manual não roda junto com o agendado (as duas transações brigariam pelas mesmas linhas)
+
 permissions:
   contents: read
   id-token: write # OIDC para assumir o papel na AWS
@@ -24,11 +27,12 @@ jobs:
       AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
       RDS_SECURITY_GROUP_ID: ${{ vars.RDS_SECURITY_GROUP_ID }}
       PIPELINE_CHUNK_SIZE: '100000'
+      PIPELINE_BATCH_SIZE: '10000' # banco pela internet: menos idas e voltas
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.14'
           cache: pip
           cache-dependency-path: backend/pipeline/requirements.txt
       - name: Install dependencies
