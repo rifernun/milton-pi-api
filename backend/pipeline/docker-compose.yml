@@ -1,3 +1,5 @@
+name: milton-pi-api-top  # mantém o volume milton-pi-api-top_postgres_data de antes da pasta backend/pipeline
+
 services:
   db:
     image: postgres:15-alpine
