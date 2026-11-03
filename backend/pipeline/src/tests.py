@@ -36,6 +36,22 @@ def test_stable_id_deterministico_e_cabe_em_bigint():
     assert ids.iloc[0] == ids.iloc[2] != ids.iloc[1]
     assert (ids >= 0).all() and ids.dtype == "int64"
     assert T.stable_id(df, ["a", "b"]).tolist() == ids.tolist()
+    # valor fixo: se uma versão nova do pandas mudar o hash, os ids do banco mudariam e duplicariam linhas
+    assert T.stable_id(pd.DataFrame({"a": ["1", "2"], "b": [10, None]}), ["a", "b"]).tolist() == [
+        4232106699303927704, 5628148740073565286]
+
+
+def test_upsert_so_reescreve_linha_que_mudou():
+    from sqlalchemy import DateTime
+    from sqlalchemy.dialects import postgresql
+    table = Table("produto_saude", MetaData(), Column("id", Integer), Column("nome", String),
+                  Column("valor", Integer), Column("updated_at", DateTime))
+    conn = type("Conn", (), {"dialect": postgresql.dialect()})()
+    sql = Loader(conn)._upsert_sql(table, ["id", "nome", "valor"], ["id"], "update")
+    assert sql.startswith("INSERT INTO produto_saude AS cur (id, nome, valor) VALUES %s ON CONFLICT (id) DO UPDATE SET ")
+    assert "updated_at = CURRENT_TIMESTAMP" in sql
+    assert sql.endswith("WHERE (cur.nome, cur.valor) IS DISTINCT FROM (EXCLUDED.nome, EXCLUDED.valor)")
+    assert Loader(conn)._upsert_sql(table, ["id"], ["id"], "update").endswith("ON CONFLICT (id) DO NOTHING")
 
 
 def test_aggregator_soma_entre_chunks():
@@ -299,6 +315,6 @@ def test_url_do_rds_vira_psycopg2_com_ssl(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "postgres://milton:s%40nha@milton-pi.abc123.sa-east-1.rds.amazonaws.com:5432/milton_pi")
     url, args = D.engine_options(D.database_url())
     assert url.drivername == "postgresql+psycopg2" and url.password == "s@nha"
-    assert args == {"sslmode": "require"}
+    assert args["sslmode"] == "require" and args["keepalives"] == 1
     assert D.engine_options("postgresql+psycopg2://u:p@localhost:55432/milton_pi")[1] == {}
-    assert D.engine_options("postgresql://u:p@h.rds.amazonaws.com:5432/milton_pi?sslmode=verify-full")[1] == {}
+    assert "sslmode" not in D.engine_options("postgresql://u:p@h.rds.amazonaws.com:5432/milton_pi?sslmode=verify-full")[1]

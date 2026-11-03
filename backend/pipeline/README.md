@@ -34,7 +34,7 @@ PostgreSQL (FASE 02)       ← schema definido em infra/init.sql
 ## Pré-requisitos
 
 - Docker & Docker Compose
-- Python 3.11+
+- Python 3.14 (a mesma do CI; as versões das bibliotecas são fixas no `requirements.txt` porque os ids vêm do hash do pandas)
 - `.env` nesta pasta, copiado de `.env.example`
 
 Todos os comandos abaixo rodam em `backend/pipeline`. As regras do cliente citadas (`instrucoes.md`, prompts das fases) ficam em `docs/` na raiz do repositório.
@@ -83,7 +83,7 @@ python -m src.orchestrator 2024 3 -v                         # log DEBUG
 ## Regras de Negócio Implementadas
 
 ### Chunks de 1000 registros
-Todos os CSVs são lidos em chunks de 1000 registros (sobrescrevível via `PIPELINE_CHUNK_SIZE`) e gravados em lotes de 1000. Os ZIPs são lidos em streaming direto do arquivo compactado — sem extração para disco — e **todos** os CSVs do ZIP são processados (o de prestadores tem um CSV por UF). Cada arquivo é apagado antes do download do próximo.
+Todos os CSVs são lidos em chunks de 1000 registros (sobrescrevível via `PIPELINE_CHUNK_SIZE`) e gravados em lotes de 1000 (`PIPELINE_BATCH_SIZE`; o CI usa 10 mil, porque o RDS fica do outro lado da internet). Os ZIPs são lidos em streaming direto do arquivo compactado — sem extração para disco — e **todos** os CSVs do ZIP são processados (o de prestadores tem um CSV por UF). Cada arquivo é apagado antes do download do próximo.
 
 ### Transação por competência
 Por padrão a competência inteira roda em um único `BEGIN ... COMMIT`; qualquer falha (download, ZIP, carga) faz `ROLLBACK` de tudo e o status é `ERROR`. Com `--transacao-por-dataset` cada dataset tem sua própria transação e o status pode ser `PARTIAL`.
@@ -107,7 +107,7 @@ Contagem de beneficiários ativos (`sib_ativo_[UF].zip`) por `(operadora, munic�
 O PDA 047 é por município/ano, sem operadora, então vai para `perfil_saude_publica.taxa_cobertura_plano_saude` (= Σ beneficiários ÷ Σ população) e `populacao_estimada`.
 
 ### Idempotência
-As tabelas fato só têm `id` como PK, então o `id` é derivado (hash determinístico) da chave natural e as cargas usam `INSERT ... ON CONFLICT`. Snapshots por competência (`preco_faixa_etaria`, `market_share`, `rede_credenciada_sintetica`) são apagados e regravados na mesma transação. Executar novamente produz o mesmo estado final.
+As tabelas fato só têm `id` como PK, então o `id` é derivado (hash determinístico) da chave natural e as cargas usam `INSERT ... ON CONFLICT`. Snapshots (`preco_faixa_etaria`, `market_share` e `rede_credenciada_sintetica` por mês; `abrangencia_plano` inteira, porque o arquivo é a área de comercialização ativa completa) são apagados e regravados na mesma transação. O upsert só reescreve a linha quando algum valor mudou, então `updated_at` marca mudança de verdade. Executar novamente produz o mesmo estado final.
 
 ### Integridade referencial
 Linhas que referenciam plano/operadora inexistente são descartadas (contagem no log em `-v`). Operadoras canceladas citadas no PDA 008 são criadas com os dados do próprio arquivo. Municípios ausentes são criados apenas com o código IBGE (instrucoes.md, regra 4); o dataset `geografia` (PDA 054) preenche nome e UF.

@@ -15,6 +15,7 @@ FASE 07/08 — Carga no PostgreSQL, transação e idempotência.
 from __future__ import annotations
 
 import logging
+import os
 from typing import Iterable, Literal
 
 import pandas as pd
@@ -24,7 +25,8 @@ from sqlalchemy.engine import Connection
 
 logger = logging.getLogger(__name__)
 
-BATCH_SIZE = 1000  # registros por INSERT — regra do orquestrador
+# registros por INSERT (regra do orquestrador: 1000); banco remoto: mais por lote = menos idas e voltas
+BATCH_SIZE = int(os.getenv("PIPELINE_BATCH_SIZE", "1000"))
 
 ConflictMode = Literal["update", "ignore"]
 
@@ -93,12 +95,18 @@ class Loader:
     def _upsert_sql(self, table: Table, cols: list[str], conflict_cols: list[str], mode: ConflictMode) -> str:
         q = self.conn.dialect.identifier_preparer.quote
         conflict = ", ".join(map(q, conflict_cols))
-        updates = [f"{q(c)} = EXCLUDED.{q(c)}" for c in cols if c not in conflict_cols]
+        changed = [q(c) for c in cols if c not in conflict_cols]
+        updates = [f"{c} = EXCLUDED.{c}" for c in changed]
         if updates and "updated_at" in table.c and "updated_at" not in cols:
             updates.append(f"{q('updated_at')} = CURRENT_TIMESTAMP")
-        action = "DO UPDATE SET " + ", ".join(updates) if mode == "update" and updates else "DO NOTHING"
+        if mode == "update" and updates:
+            # Sem mudança, não reescreve a linha (nem WAL, nem linha morta, nem updated_at novo).
+            action = (f"DO UPDATE SET {', '.join(updates)} WHERE ({', '.join(f'cur.{c}' for c in changed)}) "
+                      f"IS DISTINCT FROM ({', '.join(f'EXCLUDED.{c}' for c in changed)})")
+        else:
+            action = "DO NOTHING"
         return (
-            f"INSERT INTO {q(table.name)} ({', '.join(map(q, cols))}) VALUES %s "
+            f"INSERT INTO {q(table.name)} AS cur ({', '.join(map(q, cols))}) VALUES %s "
             f"ON CONFLICT ({conflict}) {action}"
         )
 

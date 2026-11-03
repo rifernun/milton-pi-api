@@ -187,6 +187,8 @@ def _handle_produto_saude(ctx: Context, ds_cfg: dict) -> int:
 def _handle_abrangencia(ctx: Context, ds_cfg: dict) -> int:
     rows = 0
     keys = ("id_produto_saude", "id_municipio")
+    # O arquivo é a área de comercialização ativa inteira: par que saiu dele deixou de ser vendido.
+    ctx.loader.delete_where("abrangencia_plano")
     with ctx.sources(ds_cfg, T.ABRANGENCIA_COLS) as sources:
         for _, chunks in sources:
             for chunk in chunks:
@@ -199,17 +201,19 @@ def _handle_abrangencia(ctx: Context, ds_cfg: dict) -> int:
 def _handle_preco_faixa_etaria(ctx: Context, ds_cfg: dict) -> int:
     """O período é o do arquivo (YYYYMM.zip), não o da execução."""
     rows = 0
+    # A média por (plano, faixa) vale para o mês inteiro, mesmo que o ZIP traga vários CSVs.
+    agg = T.Aggregator(["id_serie_mensal", "id_produto_saude", "cd_faixa"], ["soma", "n"])
     with ctx.sources(ds_cfg, T.VCM_COLS) as sources:
         for name, chunks in sources:
-            agg = T.Aggregator(["id_produto_saude", "cd_faixa"], ["soma", "n"])
-            for chunk in chunks:
-                agg.add(T.transform_vcm_chunk(chunk))
             serie = ctx.serie_from_yyyymm(int(re.search(r"(\d{6})", name).group(1)))
-            df = T.finalize_preco_faixa_etaria(agg.result(), serie)
-            df = ctx.loader.keep_known(df, "id_produto_saude", "produto_saude") if not df.empty else df
-            ctx.loader.delete_where("preco_faixa_etaria", id_serie_mensal=serie)
-            rows += ctx.loader.upsert("preco_faixa_etaria", df)
+            for chunk in chunks:
+                agg.add(T.transform_vcm_chunk(chunk).assign(id_serie_mensal=serie))
             logger.info("[PRECO] %s -> série %d", name, serie)
+    for serie, part in agg.result().groupby("id_serie_mensal"):
+        df = T.finalize_preco_faixa_etaria(part.drop(columns="id_serie_mensal").reset_index(drop=True), int(serie))
+        df = ctx.loader.keep_known(df, "id_produto_saude", "produto_saude") if not df.empty else df
+        ctx.loader.delete_where("preco_faixa_etaria", id_serie_mensal=int(serie))
+        rows += ctx.loader.upsert("preco_faixa_etaria", df)
     return rows
 
 

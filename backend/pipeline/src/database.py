@@ -33,13 +33,19 @@ EXPECTED_SCHEMA: dict[str, set[str]] = {
     "municipio": {"id", "codigo_ibge", "nome", "id_estado", "populacao_estimada", "id_serie_anual"},
     "serie_temporal_anual": {"id", "ano"},
     "serie_temporal_mensal": {"id", "id_serie_anual", "ano", "mes", "competencia"},
-    "operadora": {"id", "registro_ans", "cnpj", "razao_social", "modalidade"},
-    "produto_saude": {"id", "codigo_plano_ans", "id_operadora", "nome_plano", "abrangencia_geografica"},
-    "abrangencia_plano": {"id_produto_saude", "id_municipio"},
-    "preco_faixa_etaria": {"id", "id_produto_saude", "id_serie_mensal", "faixa_etaria", "valor_mensalidade"},
-    "market_share": {"id", "id_municipio", "id_serie_mensal", "id_operadora", "total_beneficiarios"},
+    "operadora": {"id", "registro_ans", "cnpj", "razao_social", "modalidade", "situacao"},
+    "produto_saude": {"id", "codigo_plano_ans", "id_operadora", "nome_plano", "abrangencia_geografica",
+                      "nota_sinistralidade_media"},
+    "abrangencia_plano": {"id_produto_saude", "id_municipio", "tipo_abrangencia"},
+    "preco_faixa_etaria": {"id", "id_produto_saude", "id_serie_mensal", "faixa_etaria", "valor_mensalidade",
+                           "faixa_etaria_inicial", "faixa_etaria_final"},
+    "market_share": {"id", "id_municipio", "id_serie_mensal", "id_operadora", "total_beneficiarios",
+                     "percentual_market_share"},
     "rede_credenciada_sintetica": {"id", "id_produto_saude", "id_municipio", "id_serie_mensal", "qtd_hospitais",
-                                   "qtd_pronto_atendimento", "qtd_laboratorios", "qtd_consultorios"},
+                                   "qtd_pronto_atendimento", "qtd_laboratorios", "qtd_consultorios",
+                                   "fonte_estimativa"},
+    "perfil_saude_publica": {"id", "id_municipio", "id_serie_anual", "populacao_estimada",
+                             "taxa_cobertura_plano_saude"},
 }
 
 
@@ -88,8 +94,11 @@ def engine_options(url: str) -> tuple[URL, dict]:
     """URL validada + connect_args. Banco remoto sem sslmode recebe require."""
     parsed = make_url(url)
     connect_args = {}
-    if parsed.host not in LOCAL_HOSTS and "sslmode" not in parsed.query:
-        connect_args["sslmode"] = "require"
+    if parsed.host not in LOCAL_HOSTS:
+        # A transação fica minutos sem tráfego enquanto baixa arquivos; NAT/firewall derruba TCP ocioso.
+        connect_args.update(keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=5)
+        if "sslmode" not in parsed.query:
+            connect_args["sslmode"] = "require"
     return parsed, connect_args
 
 
