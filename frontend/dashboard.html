@@ -1,0 +1,749 @@
+<!doctype html>
+<html lang="pt-BR" data-mode="light" data-persona="pessoa_comum">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+    <meta name="theme-color" />
+    <meta name="description" content="SaúDash: dados de saúde suplementar para pessoas físicas, governo e operadoras." />
+    <title>SaúDash — Inteligência em Saúde Suplementar</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <script src="/static/vendor/d3.min.js"></script>
+    <script src="/static/vendor/chart.umd.min.js"></script>
+    <link rel="stylesheet" href="/static/styles/themes.css">
+    <link rel="stylesheet" href="/static/styles/dashboard.css"><link rel="stylesheet" href="/static/styles/fixes.css">
+    <link rel="stylesheet" href="/static/styles/refinements.css">
+    <link rel="stylesheet" href="/static/styles/exploration.css">
+    <link rel="stylesheet" href="/static/styles/saudash.css">
+    <link rel="stylesheet" href="/static/styles/motion.css">
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Pular para o conteúdo</a>
+    <div id="interaction-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+    <div
+      class="sidebar-backdrop"
+      id="sidebar-backdrop"
+      data-action="toggleSidebar" data-event="click" data-arg=""
+    ></div>
+
+    <!-- HEADER -->
+    <header>
+      <div class="brand-group">
+        <button
+          class="mobile-toggle"
+          data-action="toggleSidebar" data-event="click" data-arg=""
+          aria-label="Abrir menu" aria-controls="sidebar" aria-expanded="false"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <line x1="3" y1="12" x2="21" y2="12" />
+            <line x1="3" y1="6" x2="21" y2="6" />
+            <line x1="3" y1="18" x2="21" y2="18" />
+          </svg>
+        </button>
+        <a class="brand" href="#page-map" data-action="goToMap" aria-label="SaúDash — voltar ao mapa">
+          <svg class="brand-logo" viewBox="0 0 700 160" aria-hidden="true" focusable="false">
+            <path fill="var(--color-primary-titles)" fill-rule="evenodd" d="M 41.3 11.5 C 17 16.9, 4.2 40, 10.9 66.2 C 16.5 87.9, 34.5 110.3, 68.3 137.5 C 85.6 151.3, 81.9 151.2, 98.7 138 C 113.1 126.6, 133.8 106.4, 141.2 96.5 C 161.9 69.1, 163.8 39.7, 146.2 22.1 C 129.6 5.5, 101.3 6.8, 87.7 24.8 C 84 29.7, 83.5 30.1, 82.5 28.4 C 75.4 15.4, 57.1 7.9, 41.3 11.5 M 107.2 34.6 C 102.1 36.7, 102 37.7, 102 69.8 C 102 98.1, 102.1 99.9, 104 102.3 C 106.5 105.4, 110.5 106.5, 114.2 104.9 C 119.7 102.6, 120 100.9, 120 69.1 L 120 40.2 117.5 37.2 C 114.6 33.7, 111.3 32.8, 107.2 34.6 M 77.9 56.9 L 75 59.8 75 79.8 C 75 98.2, 75.2 99.9, 77 102.3 C 80.9 107.2, 88.6 106.5, 91.5 100.9 C 93.4 97.3, 93.6 63.5, 91.8 59.5 C 89.2 53.8, 82.3 52.5, 77.9 56.9 M 50.6 77.5 C 46.9 81, 46.6 99.3, 50.3 102.7 C 55.2 107.3, 61.4 106.4, 64.5 100.6 C 67.5 95.1, 66.4 80.6, 62.7 77.4 C 59 74.2, 54.1 74.2, 50.6 77.5" />
+            <path fill="currentColor" fill-rule="evenodd" d="M 371.5 39.3 C 369.9 43.2, 367.7 48.4, 366.8 50.8 L 365 55 371 55 C 376.3 55, 377.2 54.7, 377.9 52.8 C 378.4 51.5, 380.6 46.3, 382.8 41.3 L 386.8 32 380.7 32 L 374.5 32 371.5 39.3 M 219.7 42 C 204.5 45.8, 196.3 59.1, 200.4 73.2 C 203.2 82.9, 207 85.4, 229.4 92.1 C 246.8 97.3, 249.4 98.9, 249.4 104.4 C 249.4 113.3, 234.2 118.2, 223.2 112.9 C 219.4 111, 214.2 105, 212.8 100.9 C 212.6 100.4, 208.8 100.5, 204.2 101.2 L 195.9 102.3 196.6 105.4 C 199.8 120.2, 214.2 130.4, 232 130.3 C 253.1 130.3, 266.5 119.6, 266.5 103 C 266.5 87.8, 261.9 84.3, 228.8 74.9 C 219.9 72.4, 217 70.2, 217 65.9 C 217 53.3, 240.4 52.6, 246.7 65 C 247.7 66.9, 248.5 68.6, 248.5 68.7 C 248.6 69.1, 265.1 66.2, 265.6 65.7 C 266.5 64.8, 262.3 56.2, 259 52 C 252.1 43.3, 233.5 38.6, 219.7 42 M 295.5 62.6 C 289.1 64.3, 286.3 65.6, 282.8 68.8 C 278 73.1, 274.3 79.8, 276.2 80.5 C 276.9 80.8, 280.1 81.9, 283.4 83 L 289.2 85 291.3 82.4 C 296.8 75.4, 311.8 75.4, 313.6 82.5 C 314.5 85.9, 315 85.7, 301.9 87.9 C 279.9 91.7, 273 97.2, 273 110.7 C 273 121, 278.8 127.8, 289.3 130 C 297.6 131.7, 309.9 128.4, 314.1 123.4 C 315.4 121.8, 315.5 122, 316 125.1 L 316.5 128.5 323.5 128.5 L 330.5 128.5 330.5 103.5 C 330.5 76.6, 330 73.9, 324.3 68.8 C 319.1 64.1, 303.1 60.7, 295.5 62.6 M 341.3 86.8 C 342 116.5, 343.9 122.5, 354.4 127.9 C 363.1 132.4, 379.3 130.8, 384.5 125 C 387 122.2, 388 122.5, 388 126 L 388 129 395 129 L 402 129 402 96.5 L 402 64 394.1 64 L 386.3 64 385.8 84.3 C 385.2 110, 383 115, 372.3 115 C 360.3 115, 358.6 111.3, 358.2 84.8 L 357.9 64 349.3 64 L 340.8 64 341.3 86.8 M 304.4 100.9 C 293.6 103.2, 289.6 105.6, 289.2 109.9 C 288.3 119, 302 120.7, 309.9 112.6 C 313.2 109.2, 315.8 98.9, 313.4 99.1 C 312.9 99.1, 308.9 99.9, 304.4 100.9" />
+            <path fill="var(--color-title-ink)" fill-rule="evenodd" d="M 415 85.6 L 415 129.2 435.8 128.8 C 454 128.4, 457.2 128, 462.2 126.1 C 492.5 114.4, 494.1 60, 464.5 46.1 C 457.8 43, 450.4 42, 431.3 42 L 415 42 415 85.6 M 624.5 44.3 C 624.2 45.5, 624.1 65, 624.2 87.5 L 624.5 128.5 632.7 128.8 L 640.9 129.1 641.2 108.3 C 641.6 81.7, 643.4 77.6, 655 77.6 C 666.4 77.6, 668.3 81.9, 668.8 108.8 L 669.2 129 677.2 129 L 685.1 129 684.8 104.7 L 684.5 80.4 681.5 74.5 C 674.8 61.4, 655.9 57.8, 643 67.1 L 639 70 639 56 L 639 42 632 42 C 625.6 42, 625 42.2, 624.5 44.3 M 432 85.5 L 432 113 442.8 113 C 452 113, 454 112.7, 457.4 110.7 C 472.2 102.2, 471.9 68.2, 457 60.3 C 453.3 58.3, 451.2 58, 442.3 58 L 432 58 432 85.5 M 512.7 63.4 C 507.3 64.9, 501.6 69.1, 498.3 74 C 494.6 79.4, 495.1 80.4, 503 82.7 L 509.9 84.8 511.5 82.3 C 516.1 75.3, 530 75.2, 533.5 82.1 C 535.6 86, 536.2 85.6, 524.1 87.5 C 500.2 91.3, 492.2 97.7, 493.2 112 C 494.5 129.5, 516.9 136.9, 532.2 124.9 C 536.8 121.2, 537 121.3, 537 125.5 L 537 129 544 129 L 551 129 551 105.4 C 551 78.3, 550.5 75.4, 544.5 69.5 C 538.1 63.1, 523.5 60.3, 512.7 63.4 M 578.8 63 C 568.7 64.9, 561.5 73, 561.6 82.5 C 561.7 92.6, 566.5 96.9, 583 101.6 C 595.5 105.1, 598 106.4, 598 109.4 C 598 119.6, 579.3 118.4, 575.8 108 C 575.5 107.1, 573.6 107.1, 567.2 108 C 558.1 109.4, 558.4 109, 561.5 116.5 C 569.1 135, 607 135.1, 613.9 116.7 C 618.9 103.6, 611.9 94.6, 592.7 89.5 C 580.7 86.3, 578 84.8, 578 81.6 C 578 74.6, 593.5 74.4, 596.8 81.4 C 598 83.7, 598.7 84.1, 601 83.7 C 602.5 83.4, 606 82.8, 608.9 82.4 C 615 81.6, 615.5 79.8, 611.4 73.4 C 605.5 64.3, 592.8 60.2, 578.8 63 M 524.3 101 C 512.5 103.7, 509 106, 509 110.9 C 509 120.2, 526.8 119.6, 532.3 110 C 534.4 106.4, 535.4 99, 533.8 99.1 C 533.1 99.1, 528.8 100, 524.3 101" />
+          </svg>
+          <span class="brand-desc">Observatório de Saúde Suplementar</span>
+        </a>
+      </div>
+
+      <button class="mode-toggle" type="button" data-action="toggleMode"
+        aria-label="Modo escuro" aria-pressed="false" title="Ativar modo escuro">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+          stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path class="icon-moon" d="M20.7 13.4A8.8 8.8 0 0 1 10.6 3.3a8.8 8.8 0 1 0 10.1 10.1Z" />
+          <g class="icon-sun">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4m0-14.2-1.4 1.4M6.3 17.7l-1.4 1.4" />
+          </g>
+        </svg>
+      </button>
+      <div class="header-actions">
+        <div class="persona-selector" id="persona-selector" role="group" aria-label="Perfil de consulta">
+          <button
+            class="persona-btn active"
+            data-persona="pessoa_comum"
+            data-action="setPersona" data-event="click" data-arg="pessoa_comum"
+            title="Perfil Pessoas Físicas"
+          >
+            <span class="persona-icon"></span>
+            <span class="persona-label">Pessoas Físicas</span>
+          </button>
+          <button
+            class="persona-btn"
+            data-persona="setor_publico"
+            data-action="setPersona" data-event="click" data-arg="setor_publico"
+            title="Perfil Governo"
+          >
+            <span class="persona-icon"></span>
+            <span class="persona-label">Governo</span>
+          </button>
+          <button
+            class="persona-btn"
+            data-persona="setor_privado"
+            data-action="setPersona" data-event="click" data-arg="setor_privado"
+            title="Perfil Operadoras"
+          >
+            <span class="persona-icon"></span>
+            <span class="persona-label">Operadoras</span>
+          </button>
+        </div>
+        <div class="live-indicator">
+          <div class="pulse-circle" id="status-dot"></div>
+          <span id="status-text">Carregando dados</span>
+        </div>
+        <div class="version-tag">Fontes e períodos explícitos</div>
+      </div>
+    </header>
+
+    <!-- SIDEBAR -->
+    <aside id="sidebar" role="dialog" aria-modal="true" aria-label="Menu de navegação" inert aria-hidden="true">
+      <div style="border-bottom: 1px solid var(--border-subtle); padding: 0 1rem 1rem 1rem; margin-bottom: 0.5rem;">
+        <div style="font-size:0.6rem;text-transform:uppercase;color:var(--text-faint);letter-spacing:0.08em;margin-bottom:0.25rem;">PERFIL</div>
+        <div id="persona-badge-name" style="font-size:0.9rem;color:var(--text-main);font-weight:600;margin-bottom:0.2rem;">Pessoas Físicas</div>
+        <div id="persona-badge-desc" style="font-size:0.75rem;color:var(--text-faint);">Consumidor de planos de saúde</div>
+      </div>
+
+      <div class="nav-label">Navegação</div>
+      <div class="nav-link active" data-action="switchPage" data-event="click" data-arg="map">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+          <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21" />
+          <line x1="9" y1="3" x2="9" y2="18" />
+          <line x1="15" y1="6" x2="15" y2="21" />
+        </svg>
+        Mapa Regional
+      </div>
+      <div class="nav-link" data-action="switchPage" data-event="click" data-arg="ov">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+          <rect width="7" height="9" x="3" y="3" rx="1" />
+          <rect width="7" height="5" x="14" y="3" rx="1" />
+          <rect width="7" height="9" x="14" y="12" rx="1" />
+          <rect width="7" height="5" x="3" y="16" rx="1" />
+        </svg>
+        Visão Geral
+      </div>
+
+      <div class="nav-label" style="margin-top: 0.8rem">
+        Regulação & Mercado
+      </div>
+      <div class="nav-link" data-action="switchPage" data-event="click" data-arg="mkt">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+          <path d="M3 3v18h18" />
+          <path d="m19 9-5 5-4-4-3 3" />
+        </svg>
+        Market Share
+      </div>
+      <div class="nav-link" data-action="switchPage" data-event="click" data-arg="op">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+          <circle cx="9" cy="7" r="4" />
+          <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+        </svg>
+        Operadoras
+      </div>
+      <div class="nav-link" data-action="switchPage" data-event="click" data-arg="pl">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+        </svg>
+        Catálogo de Planos
+      </div>
+
+      <div class="nav-label" style="margin-top: 0.8rem">Demografia & Uso</div>
+      <div class="nav-link" data-action="switchPage" data-event="click" data-arg="sd">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+          <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+        </svg>
+        Perfil Municipal
+      </div>
+      <div class="nav-link" data-action="switchPage" data-event="click" data-arg="hs">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+          <circle cx="12" cy="12" r="10" />
+          <polyline points="12 6 12 12 16 14" />
+        </svg>
+        Consultas Recentes
+      </div>
+
+      <div class="sidebar-card">
+        <h4>
+          <svg
+            width="15"
+            height="15"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="var(--primary-light)"
+            stroke-width="2"
+          >
+            <circle cx="12" cy="12" r="10" />
+            <path d="M12 16v-4" />
+            <path d="M12 8h.01" />
+          </svg>
+          Guia Interativo
+        </h4>
+        Navegue pelas 27 Unidades Federativas clicando no mapa para detalhar
+        cobertura, renda e operadoras líderes. Use o card flutuante no canto
+        inferior direito para alternar entre o mapa e a tabela detalhada.
+      </div>
+    </aside>
+
+    <!-- MAIN APP BODY -->
+    <main id="main-content" tabindex="-1">
+      <section class="location-start" aria-labelledby="location-heading">
+        <div class="location-copy">
+          <h1 id="location-heading">Qual cidade você quer consultar?</h1>
+          <p>Busque uma cidade ou selecione um estado no mapa.</p>
+        </div>
+        <form id="city-form" role="search" aria-label="Buscar cidade ou CEP">
+          <label class="sr-only" for="city-search">Cidade ou CEP</label>
+          <div class="city-input-row">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+              <circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/>
+            </svg>
+            <input id="city-search" type="search" autocomplete="off" placeholder="Cidade ou CEP" aria-describedby="city-help">
+            <button type="submit" class="seg-btn">Buscar</button>
+          </div>
+          <small id="city-help">Digite o nome da cidade ou um CEP de 8 dígitos. Use Tab para escolher.</small>
+          <p id="city-status" role="status" aria-live="polite"></p>
+          <ul id="city-results" aria-label="Cidades encontradas" hidden></ul>
+        </form>
+      </section>
+      <div class="query-context">
+        <details class="filter-disclosure">
+          <summary>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+              <path d="M3 7h9m5 0h4M3 17h3m5 0h10"/><circle cx="14.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/>
+            </svg>
+            Filtrar por estado, cidade ou período
+          </summary>
+          <section class="global-controls" aria-label="Filtros do observatório">
+            <label>Estado<select id="global-uf" disabled><option value="">Todos os estados</option></select></label>
+            <label>Cidade<select id="global-municipio" disabled><option value="">Selecione um estado</option></select></label>
+            <details id="more-filters">
+              <summary>Mais filtros <span id="period-summary"></span></summary>
+              <div class="period-fields">
+                <label>Mês de referência<select id="global-competencia"><option value="">Último com dados</option></select></label>
+                <label>Ano dos indicadores municipais<select id="global-ano"><option value="">Último com dados</option></select></label>
+              </div>
+            </details>
+            <button id="reload-data" class="seg-btn" type="button">Atualizar dados</button>
+            <small id="scope-message"></small>
+          </section>
+        </details>
+        <div id="data-status" class="data-status" role="status" aria-live="polite">Consultando o banco…</div>
+      </div>
+      <div id="active-filters" class="active-filters" role="group" aria-label="Filtros aplicados"></div>
+      <!-- PAGE 1: MAPA REGIONAL -->
+      <div id="page-map" class="page active">
+        <div class="page-head">
+          <div class="page-title-group">
+            <h2 id="map-page-heading">
+              Distribuição Geográfica da Saúde Suplementar
+            </h2>
+            <p id="map-page-subheading">
+              Explore os indicadores estaduais e a penetração das operadoras de
+              saúde
+            </p>
+          </div>
+        </div>
+
+        <!-- PERSONA INSIGHT CARDS -->
+        <div class="insight-row" id="insight-row"></div>
+
+        <section id="territory-explorer" class="territory-explorer" aria-label="Explorar municípios" hidden>
+          <button type="button" id="territory-back" class="seg-btn">Voltar ao Brasil</button>
+          <label for="map-municipio">Municípios · IBGE</label>
+          <select id="map-municipio" disabled></select>
+          <a href="#facility-panel" id="facility-link" hidden>Ver unidades do CNES</a>
+          <button id="unit-reset" class="seg-btn" type="button" hidden>Enquadrar município</button>
+          <span id="unit-caption" role="status" hidden></span>
+          <span id="mesh-status" role="status"></span>
+          <button type="button" id="mesh-retry" class="seg-btn" hidden>Tentar novamente</button>
+        </section>
+        <div class="map-layout" id="map-layout-el">
+          <div class="map-viewport" id="map-container">
+            <div class="map-toolbar">
+              <div class="map-controls">
+                <button class="ctrl-btn" data-action="zoomMap" data-event="click" data-arg="1.4" title="Aproximar">
+                  +
+                </button>
+                <button class="ctrl-btn" data-action="zoomMap" data-event="click" data-arg="0.7" title="Afastar">
+                  −
+                </button>
+                <button
+                  class="ctrl-btn"
+                  data-action="resetMap" data-event="click" data-arg=""
+                  title="Restaurar Visão Geral"
+                >
+                  ⌂
+                </button>
+              </div>
+
+              <!-- Seletor Dinâmico de Camadas flutuante (por Persona) -->
+              <div class="map-layer-selector" id="map-layer-selector">
+                <div class="layer-selector-header">
+                  <svg
+                    width="13"
+                    height="13"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                  >
+                    <polygon points="12 2 2 7 12 12 22 7 12 2" />
+                    <polyline points="2 17 12 22 22 17" />
+                    <polyline points="2 12 12 17 22 12" />
+                  </svg>
+                  <span>Camada</span>
+                </div>
+                <div class="layer-pills" id="layer-pills-container"></div>
+              </div>
+
+              <!-- Swap Map/Table Button -->
+              <button class="swap-view-btn" id="swap-view-btn" data-action="swapView" data-event="click" data-arg="">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="3" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>
+                  <path d="M14 3h7v7M10 21H3v-7"/>
+                </svg>
+                <span id="swap-view-label">Ver tabela</span>
+              </button>
+            </div>
+
+            <svg id="map-svg"></svg>
+
+            <div class="map-loading-overlay" id="map-loading">
+              <div class="loading-chip">
+                <div class="spinner"></div>
+                <span>Carregando malha geográfica...</span>
+              </div>
+            </div>
+
+            <div class="map-breadcrumb">
+              Brasil <span style="color: var(--text-faint)">/</span>
+              <strong id="breadcrumb-uf">Todos os Estados</strong>
+              <span class="geo-level-pill" id="geo-level-pill"
+                >Nacional</span
+              >
+            </div>
+
+            <div class="map-legend">
+              <div class="legend-title" id="legend-label">Beneficiários</div>
+              <div class="legend-bar"></div>
+              <div class="legend-values"></div><small id="legend-note"></small>
+            </div>
+
+            <div class="glass-tooltip" id="tooltip"></div>
+          </div>
+
+          <section id="facility-panel" class="facility-panel" aria-labelledby="facility-heading" hidden>
+            <h3 id="facility-heading">Unidades de saúde</h3>
+            <p id="facility-status" role="status"></p>
+            <ul id="facility-list"></ul>
+            <div class="facility-pages">
+              <button type="button" class="seg-btn" id="facility-prev">Anterior</button>
+              <button type="button" class="seg-btn" id="facility-next">Próxima</button>
+              <button type="button" class="seg-btn" id="facility-retry" hidden>Tentar novamente</button>
+            </div>
+          </section>
+
+          <!-- Map Side Drawer -->
+          <section class="map-side-panel" id="state-details" aria-labelledby="panel-title" hidden>
+            <button type="button" id="close-state-details" class="seg-btn">Voltar ao Brasil</button>
+            <div class="panel-header">
+              <h3 id="panel-title" tabindex="-1">Brasil — Panorama Geral</h3>
+              <p id="panel-subtitle">Consolidado Nacional (27 UFs)</p>
+            </div>
+            <div class="panel-scrollable" id="panel-content"></div>
+          </section>
+        </div>
+
+        <!-- SWAP VIEW: TABELA DETALHADA SINCRONIZADA COM A PERSONA -->
+        <div
+          id="swap-table-container"
+          class="swap-table-wrapper"
+          style="display: none"
+        >
+          <div class="swap-table-card">
+            <div class="swap-table-header">
+              <div class="swap-header-left">
+                <h3 id="swap-table-title">
+                  Consulta Detalhada — Dados da Persona
+                </h3>
+                <p id="swap-table-subtitle">
+                  Dados tabulares sincronizados com escopo geográfico e perfil
+                  de acesso
+                </p>
+              </div>
+              <div class="swap-header-controls">
+                <div class="swap-scope-pill" id="swap-scope-pill">
+                  <span>Escopo: Brasil (Nacional)</span>
+                </div>
+                
+                <button data-action="swapView" data-event="click" data-arg="" style="display:flex;align-items:center;gap:0.4rem;padding:6px 12px;font-size:0.75rem;font-weight:600;color:var(--text-main);background:var(--bg-sidebar);border:1px solid var(--border-default);border-radius:3px;cursor:pointer;">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3h18v18H3zM21 9H3M21 15H3M9 3v18M15 3v18"/></svg>
+                  <span id="btn-voltar-label">Ver mapa</span>
+                </button>
+                <div class="search-input-wrapper" style="max-width: 230px">
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                  >
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                  <input
+                    type="text"
+                    aria-label="Buscar na tabela" id="swap-search-input"
+                    placeholder="Filtrar dados..."
+                    data-action="filterSwapTable" data-event="input" data-arg=""
+                  />
+                </div>
+                <select
+                  aria-label="UF de atuação na tabela" id="swap-uf-filter"
+                  class="swap-uf-select"
+                  data-action="onSwapUFFilterChange" data-event="change" data-arg=""
+                >
+                  <option value="">Todos os estados</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Banner de Regra de Granularidade Geográfica -->
+            <div id="swap-geo-banner" class="swap-geo-banner"></div>
+
+            <div class="data-table-container">
+              <table class="data-table" id="swap-data-table">
+                <thead id="swap-table-head"></thead>
+                <tbody id="swap-table-body"></tbody>
+              </table>
+            </div>
+            <div class="swap-table-footer">
+              <span id="swap-table-count">0 registros exibidos</span>
+              <span id="swap-table-persona-tag">Persona: Pessoas Físicas</span>
+            </div>
+          </div>
+        </div>
+
+
+      </div>
+
+      <!-- PAGE 2: VISÃO GERAL -->
+      <div id="page-ov" class="page">
+        <div class="page-head">
+          <div class="page-title-group">
+            <h2>Estrutura do Modelo de Dados</h2>
+            <p>Contagens exatas das entidades públicas; planos somente ativos</p>
+          </div>
+        </div>
+        <div class="content-area">
+          <div class="metrics-banner" id="overview-metrics"></div>
+          <div class="grid-2col">
+            <div class="card-panel">
+              <div class="card-head">
+                <div class="card-title">
+                  <span class="indicator-dot"></span>Volume de Linhas por
+                  Entidade
+                </div>
+              </div>
+              <div class="card-body"><div id="overview-bars"></div></div>
+            </div>
+            <div class="card-panel">
+              <div class="card-head">
+                <div class="card-title">
+                  <span
+                    class="indicator-dot"
+                    style="background: var(--accent-teal)"
+                  ></span
+                  >Proporção Relacional
+                </div>
+              </div>
+              <div class="card-body">
+                <div style="height: 260px">
+                  <canvas id="chart-doughnut"></canvas>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <footer>
+          <span>SaúDash · Plataforma de Dados</span>
+          <span id="footer-time"></span>
+        </footer>
+      </div>
+
+      <!-- PAGE 3: MARKET SHARE -->
+      <div id="page-mkt" class="page">
+        <div class="page-head">
+          <div class="page-title-group">
+            <h2>Participação e Concentração de Mercado</h2>
+            <p>
+              Operadoras líderes por volume assistencial e fatia de mercado
+              regional
+            </p>
+          </div>
+        </div>
+        <div class="content-area">
+          <div class="card-panel">
+            <div class="card-head">
+              <div class="card-title">
+                <span class="indicator-dot"></span>Top Operadoras por Volume de
+                Beneficiários
+              </div>
+            </div>
+            <div class="card-body">
+              <div style="height: 270px">
+                <canvas id="chart-market"></canvas>
+              </div>
+            </div>
+          </div>
+          <div class="card-panel">
+            <div class="card-head">
+              <div class="card-title">
+                <span
+                  class="indicator-dot"
+                  style="background: var(--accent-teal)"
+                ></span
+                >Tabela Detalhada de Competência
+              </div>
+            </div>
+            <div class="card-body">
+              <div class="table-toolbar">
+                <div class="search-input-wrapper">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                  <input
+                    type="text"
+                    class="search-input"
+                    id="search-mkt" aria-label="Filtrar por operadora ou estado"
+                    placeholder="Filtrar por operadora ou estado..."
+                    data-action="filterTable" data-event="input" data-arg="mkt"
+                  />
+                </div>
+              </div>
+              <div class="table-wrapper" id="table-mkt"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PAGE 4: OPERADORAS -->
+      <div id="page-op" class="page">
+        <div class="page-head">
+          <div class="page-title-group">
+            <h2>Registro de Operadoras (ANS CADOP)</h2>
+            <p>Entidades ativas, modalidades operacionais e planos vigentes</p>
+          </div>
+        </div>
+        <div class="content-area">
+          <div class="card-panel">
+            <div class="card-head">
+              <div class="card-title">
+                <span
+                  class="indicator-dot"
+                  style="background: var(--accent-cyan)"
+                ></span
+                >Operadoras cadastradas
+              </div>
+            </div>
+            <div class="card-body">
+              <div class="table-toolbar">
+                <div class="search-input-wrapper">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                  <input
+                    type="text"
+                    class="search-input"
+                    id="search-op" aria-label="Buscar operadora ou modalidade"
+                    placeholder="Buscar operadora ou modalidade..."
+                    data-action="filterTable" data-event="input" data-arg="op"
+                  />
+                </div>
+              </div>
+              <div class="table-wrapper" id="table-op"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PAGE 5: PLANOS -->
+      <div id="page-pl" class="page">
+        <div class="page-head">
+          <div class="page-title-group">
+            <h2>Portfólio de Planos Assistenciais</h2>
+            <p>Segmentação, modalidade de contratação e abrangência geográfica cadastrada</p>
+          </div>
+        </div>
+        <div class="content-area">
+          <div class="card-panel">
+            <div class="card-head">
+              <div class="card-title">
+                <span
+                  class="indicator-dot"
+                  style="background: var(--primary-light)"
+                ></span
+                >Planos e Abrangência Territorial
+              </div>
+            </div>
+            <div class="card-body">
+              <div class="table-toolbar">
+                <div class="search-input-wrapper">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                  <input
+                    type="text"
+                    class="search-input"
+                    id="search-pl" aria-label="Buscar plano, operadora ou tipo"
+                    placeholder="Buscar por plano, operadora ou tipo..."
+                    data-action="filterTable" data-event="input" data-arg="pl"
+                  />
+                </div>
+              </div>
+              <div class="table-wrapper" id="table-pl"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PAGE 6: SAÚDE PÚBLICA -->
+      <div id="page-sd" class="page">
+        <div class="page-head">
+          <div class="page-title-group">
+            <h2>Indicadores Socioeconômicos & Demografia</h2>
+            <p>
+              Cruzamento entre IDH Municipal, Cobertura Assistencial e Renda
+            </p>
+          </div>
+        </div>
+        <div class="content-area">
+          <div class="grid-2col" style="margin-bottom: 1.4rem">
+            <div class="card-panel">
+              <div class="card-head">
+                <div class="card-title">
+                  <span class="indicator-dot"></span>IDH Municipal
+                </div>
+              </div>
+              <div class="card-body">
+                <div style="height: 220px">
+                  <canvas id="chart-idh"></canvas>
+                </div>
+              </div>
+            </div>
+            <div class="card-panel">
+              <div class="card-head">
+                <div class="card-title">
+                  <span
+                    class="indicator-dot"
+                    style="background: var(--accent-teal)"
+                  ></span
+                  >Taxa de Cobertura Privada (%)
+                </div>
+              </div>
+              <div class="card-body">
+                <div style="height: 220px">
+                  <canvas id="chart-cob"></canvas>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="card-panel">
+            <div class="card-head">
+              <div class="card-title">
+                <span
+                  class="indicator-dot"
+                  style="background: var(--accent-blue)"
+                ></span
+                >Tabela de Indicadores por Município
+              </div>
+            </div>
+            <div class="card-body">
+              <div class="table-toolbar">
+                <div class="search-input-wrapper">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                  <input
+                    type="text"
+                    class="search-input"
+                    id="search-sd" aria-label="Filtrar por cidade ou estado"
+                    placeholder="Filtrar cidade ou estado..."
+                    data-action="filterTable" data-event="input" data-arg="sd"
+                  />
+                </div>
+              </div>
+              <div class="table-wrapper" id="table-sd"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PAGE 7: HISTÓRICO -->
+      <div id="page-hs" class="page">
+        <div class="page-head">
+          <div class="page-title-group">
+            <h2>Auditoria de Recomendações</h2>
+            <p>
+              Registro de buscas analíticas processadas pelo motor de
+              recomendação
+            </p>
+          </div>
+        </div>
+        <div class="content-area">
+          <div class="card-panel">
+            <div class="card-head">
+              <div class="card-title">
+                <span
+                  class="indicator-dot"
+                  style="background: var(--accent-indigo)"
+                ></span
+                >Consultas Recentes
+              </div>
+            </div>
+            <div class="card-body">
+              <div class="table-wrapper" id="table-hs"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <script type="module" src="/static/js/app.js"></script>
+
+    <!-- PIP CARD: card flutuante mostrando resumo da UF/contexto atual -->
+    <div id="pip-card" class="pip-card" tabindex="0" role="button"
+         aria-label="Ver detalhes em tabela" style="display:none;"
+         data-action="handlePipClick" data-event="click" data-arg="">
+      <div class="pip-card-inner">
+        <div class="pip-label" id="pip-label">Brasil &mdash; Panorama Nacional</div>
+        <div class="pip-mini-map-container" id="pip-mini-map" style="display:none;">
+          <svg id="pip-svg" style="width:100%;height:100%;opacity:0.85;"></svg>
+        </div>
+        <div class="pip-sub" id="pip-sub">Clique para abrir tabela detalhada</div>
+      </div>
+    </div>
+  </body>
+</html>

@@ -1,0 +1,113 @@
+/* Limit legacy transition:all rules to movement and theme-dependent paint. */
+*, *::before, *::after {
+  transition-property:transform, opacity, background-color, color, fill, border-color !important;
+}
+html, body, header, main, section, .page, .map-viewport, .map-legend,
+.map-side-panel, .card-panel, .brand-logo path, #pip-svg path,
+#map-svg .state-feature {
+  transition:background-color 0.3s ease, color 0.3s ease, fill 0.3s ease;
+}
+:root { --motion-ease:cubic-bezier(.22,1,.36,1); }
+/* Sliding views must not create a horizontal scrollbar on narrow screens.
+   Wide data tables keep their own existing horizontal scroll container. */
+#main-content { overflow-x:hidden; }
+.metrics-banner .metric-card, .page.active, .view-anim {
+  animation:none; /* IntersectionObserver owns entry timing. */
+}
+.persona-selector::before {
+  transition-duration:360ms;
+  transition-timing-function:var(--motion-ease);
+}
+button, .brand-logo, .nav-link, .metric-card, .stat-tile, .pip-card {
+  transition-duration:220ms;
+  transition-timing-function:var(--motion-ease);
+}
+.nav-link svg, .swap-view-btn svg {
+  transition-duration:260ms;
+  transition-timing-function:var(--motion-ease);
+}
+/* Preserve card dimensions on hover; lift instead of adding/removing borders. */
+.stat-tile:hover { border:0; border-left:3px solid var(--color-primary-titles); }
+.pip-card:hover { box-shadow:0 5px 15px var(--color-shadow); }
+.brand-logo { transform-origin:center; }
+@media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) {
+  :is(.seg-btn,.ctrl-btn,.swap-view-btn,.shortcut-button,.filter-chip,.table-detail-btn,
+      .pagination button,.mobile-toggle,.drawer-close):hover:not(:disabled) {
+    transform:translate3d(0,-2px,0);
+  }
+  .persona-btn:hover:not(.active) { transform:translate3d(0,-1px,0); }
+  .brand:hover .brand-logo { transform:translate3d(0,-1px,0) scale(1.015); }
+  .nav-link:hover { transform:translate3d(3px,0,0); }
+  .metric-card:hover, .stat-tile:hover { transform:translate3d(0,-3px,0); }
+  .pip-card:hover { transform:translate3d(0,-3px,0); }
+  .swap-view-btn:hover svg { transform:rotate(90deg); }
+}
+@media (prefers-reduced-motion:no-preference) {
+  button:active:not(:disabled) { transform:translate3d(0,1px,0) scale(.98); }
+  .plan-dialog[open] { animation:dialog-enter 220ms var(--motion-ease); }
+  .plan-dialog[open]::backdrop { animation:backdrop-enter 180ms ease-out; }
+}
+/* Follow the interaction from search to the map, without delaying input. */
+@media (prefers-reduced-motion:no-preference) {
+  .location-start {position:relative;}
+  .location-start::before {
+    content:"";position:absolute;inset:0 22px auto;height:2px;
+    border-radius:2px;background:var(--color-primary-titles);
+    pointer-events:none;transform-origin:left;transform:scaleX(0);opacity:0;
+    transition:transform 450ms var(--motion-ease),opacity 220ms ease;
+  }
+  .location-start:focus-within::before {transform:scaleX(1);opacity:1;}
+  .city-input-row svg {transition:transform 240ms var(--motion-ease);}
+  .city-input-row:focus-within svg {transform:translateY(-1px) scale(1.12);}
+
+  .query-context .filter-disclosure > summary::after {transition:transform 260ms var(--motion-ease);}
+  @supports selector(details::details-content) and (interpolate-size:allow-keywords) {
+    .filter-disclosure, #more-filters {interpolate-size:allow-keywords;}
+    :is(.filter-disclosure,#more-filters)::details-content {
+      block-size:0;overflow:clip;opacity:0;
+      transition:block-size 320ms var(--motion-ease),opacity 220ms ease,
+        content-visibility 320ms allow-discrete;
+    }
+    :is(.filter-disclosure,#more-filters)[open]::details-content {block-size:auto;opacity:1;}
+  }
+
+  .glass-tooltip.show {animation:tooltip-arrive 140ms var(--motion-ease);}
+  #map-svg .state-feature {animation:state-arrive 460ms var(--motion-ease) var(--map-entry-delay,0ms) backwards;}
+  #map-svg .state-feature:focus {animation-duration:1ms;animation-delay:0ms;}
+  .mode-toggle .icon-sun, .mode-toggle .icon-moon {transform-origin:12px 12px;}
+  .mode-toggle .icon-sun {animation:daybreak 380ms var(--motion-ease);}
+  .mode-toggle .icon-moon {animation:nightfall 330ms var(--motion-ease);}
+}
+@keyframes tooltip-arrive {from {opacity:0;transform:translateY(4px);} to {opacity:1;transform:translateY(0);}}
+@keyframes state-arrive {from {opacity:.18;} to {opacity:1;}}
+@keyframes daybreak {
+  from {opacity:0;transform:rotate(-75deg) scale(.45);}
+  to {opacity:1;transform:rotate(0) scale(1);}
+}
+@keyframes nightfall {
+  from {opacity:0;transform:translateY(3px) rotate(35deg) scale(.6);}
+  to {opacity:1;transform:translateY(0) rotate(0) scale(1);}
+}
+@keyframes dialog-enter {
+  from { opacity:0; transform:translate3d(0,8px,0) scale(.99); }
+  to { opacity:1; transform:translate3d(0,0,0) scale(1); }
+}
+@keyframes backdrop-enter { from { opacity:0; } to { opacity:1; } }
+@media (prefers-reduced-motion:reduce) {
+  *, *::before, *::after {
+    animation:none !important;
+    transition:none !important;
+    scroll-behavior:auto !important;
+  }
+  /* Keep functional transforms (drawer position, persona indicator, map zoom). */
+  button:active:not(:disabled), .nav-link:hover, .nav-link:hover svg,
+  .swap-view-btn:hover svg, .pip-card:hover, .pip-card:hover::after,
+  .metric-card:hover, .stat-tile:hover, .brand:hover .brand-logo { transform:none; }
+}
+
+@media (prefers-reduced-motion:no-preference) {
+ .municipal-boundaries path {animation:boundary-arrive 360ms ease-out;}
+ .facility-points circle {animation:boundary-arrive 260ms ease-out;}
+ .territory-explorer:not([hidden]),.facility-panel:not([hidden]) {animation:dialog-enter 250ms var(--motion-ease);}
+}
+@keyframes boundary-arrive {from {opacity:0;} to {opacity:1;}}
