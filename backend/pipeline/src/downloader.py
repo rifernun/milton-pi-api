@@ -21,7 +21,8 @@ import logging
 import os
 import re
 import tempfile
-import zipfile
+import zipfile64.zipfile as zipfile
+import zipfile as _stdlib_zipfile
 from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO, Callable, Iterable, Iterator, Optional
@@ -31,6 +32,7 @@ import pandas as pd
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
+import zipfile64.support as _zipfile64_support
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +50,44 @@ _COMPETENCIA_RE = re.compile(r"(\d{6})")
 
 # (nome do CSV, iterador de chunks)
 CsvSource = tuple[str, Iterator[pd.DataFrame]]
+
+
+class _Deflate64Python314Adapter:
+    """Avoid truncated Deflate64 output with Python 3.14's bounded ZIP reads.
+
+    inflate64 does not expose a ``needs_input`` flag. Python's ZIP reader uses
+    that flag to drain buffered output before reading more compressed bytes.
+    Decode each bounded input block completely so no output remains buffered.
+    """
+
+    def __init__(self) -> None:
+        self._decompressor = _zipfile64_support.Deflate64Decompressor()
+
+    @property
+    def eof(self) -> bool:
+        return self._decompressor.eof
+
+    @property
+    def needs_input(self) -> bool:
+        return True
+
+    def decompress(self, data: bytes, max_length: int = 0) -> bytes:
+        return self._decompressor.decompress(data, max_length=0)
+
+    def flush(self) -> bytes:
+        return self._decompressor.flush()
+
+
+_zipfile_get_decompressor = _stdlib_zipfile._get_decompressor
+
+
+def _get_decompressor(compress_type: int):
+    if compress_type == 9:
+        return _Deflate64Python314Adapter()
+    return _zipfile_get_decompressor(compress_type)
+
+
+_stdlib_zipfile._get_decompressor = _get_decompressor
 
 
 def build_session(retries: int = 3, backoff: float = 1.0) -> requests.Session:
@@ -123,12 +163,27 @@ def download(session: requests.Session, url: str, dest_dir: str) -> Path:
     downloaded = 0
     with session.get(url, stream=True, timeout=(CONNECT_TIMEOUT, READ_TIMEOUT)) as resp:
         resp.raise_for_status()
+        expected = resp.headers.get("Content-Length")
+        content_encoding = resp.headers.get("Content-Encoding", "identity").lower()
         with dest.open("wb") as fh:
             for block in resp.iter_content(chunk_size=STREAM_BLOCK):
                 fh.write(block)
                 downloaded += len(block)
+    if expected and content_encoding in ("", "identity") and downloaded != int(expected):
+        dest.unlink(missing_ok=True)
+        raise IOError(
+            f"Download incompleto de {dest.name}: {downloaded} de {expected} bytes"
+        )
     logger.info("Download concluído: %s (%.1f MB)", dest.name, downloaded / 1024 / 1024)
     return dest
+
+
+def is_bad_zip_crc_error(exc: BaseException) -> bool:
+    """Identifica corrupção de membro ZIP, que pode ser transitória no download."""
+    return (
+        type(exc).__name__ == "BadZipFile"
+        and str(exc).startswith("Bad CRC-32 for file ")
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -180,6 +235,7 @@ def _read_chunks(
         usecols=(lambda c: c.strip() in wanted) if wanted else None,
         chunksize=chunk_size,
         on_bad_lines="warn",
+        encoding_errors="replace",
         low_memory=True,
     ) as reader:
         rows = 0

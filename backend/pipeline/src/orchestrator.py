@@ -37,7 +37,12 @@ from sqlalchemy.engine import Connection
 
 from . import transforms as T
 from .database import create_db_engine, ping, validate_schema
-from .downloader import CHUNK_SIZE, build_session, iter_dataset_sources
+from .downloader import (
+    CHUNK_SIZE,
+    build_session,
+    is_bad_zip_crc_error,
+    iter_dataset_sources,
+)
 from .loader import Loader, get_or_create_serie_mensal
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -328,6 +333,36 @@ def _run_dataset(ctx: Context, ds_cfg: dict) -> int:
     return rows
 
 
+def _run_dataset_with_crc_retry(
+    ctx: Context,
+    ds_cfg: dict,
+    new_context: Callable[[], Context],
+) -> tuple[int, Context]:
+    """Retries a ZIP CRC failure once with a fresh download and loader cache.
+
+    Each attempt is isolated by a savepoint so a failed archive cannot leave
+    staged rows behind in the competence-wide transaction.
+    """
+    max_attempts = 2
+    for attempt in range(1, max_attempts + 1):
+        try:
+            with ctx.loader.conn.begin_nested():
+                rows = _run_dataset(ctx, ds_cfg)
+            return rows, ctx
+        except Exception as exc:
+            if not is_bad_zip_crc_error(exc) or attempt == max_attempts:
+                raise
+            logger.warning(
+                "CRC inválido no ZIP do dataset %s; refazendo download "
+                "(tentativa %d/%d)",
+                ds_cfg["dataset"],
+                attempt + 1,
+                max_attempts,
+            )
+            ctx = new_context()
+    raise RuntimeError("Retries do dataset encerrados sem resultado")
+
+
 def _new_context(conn: Connection, http: requests.Session, base_url: str, ano: int, mes: int) -> Context:
     return Context(Loader(conn), http, base_url, ano, mes)
 
@@ -408,7 +443,12 @@ def _run_single_transaction(engine, http, base_url, ano, mes, plan, summary) -> 
             ctx = _new_context(conn, http, base_url, ano, mes)
             for ds_cfg in plan:
                 current = ds_cfg["dataset"]
-                summary["datasets"][current] = {"status": "OK", "rows": _run_dataset(ctx, ds_cfg)}
+                rows, ctx = _run_dataset_with_crc_retry(
+                    ctx,
+                    ds_cfg,
+                    lambda: _new_context(conn, http, base_url, ano, mes),
+                )
+                summary["datasets"][current] = {"status": "OK", "rows": rows}
             current = None
         summary["status"] = "OK"
     except Exception as exc:
@@ -427,7 +467,12 @@ def _run_per_dataset(engine, http, base_url, ano, mes, plan, summary) -> None:
         ds_id = ds_cfg["dataset"]
         try:
             with engine.begin() as conn:
-                rows = _run_dataset(_new_context(conn, http, base_url, ano, mes), ds_cfg)
+                ctx = _new_context(conn, http, base_url, ano, mes)
+                rows, _ = _run_dataset_with_crc_retry(
+                    ctx,
+                    ds_cfg,
+                    lambda: _new_context(conn, http, base_url, ano, mes),
+                )
             summary["datasets"][ds_id] = {"status": "OK", "rows": rows}
         except Exception as exc:
             logger.exception("Dataset %s: FALHOU (rollback do dataset)", ds_id)
