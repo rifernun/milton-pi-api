@@ -2,7 +2,7 @@
 
 Este repositório reúne o código-fonte, os scripts de engenharia de dados, as definições de banco de dados e a documentação do projeto **SaúDash** (também referenciado no repositório como **Milton PI**), uma solução web voltada à organização, integração e visualização territorial de dados públicos de saúde suplementar e saúde pública no Brasil.
 
-A documentação acadêmica principal e os artefatos de apoio estão em [`docs/`](docs/), incluindo a monografia em [`docs/Saudesh_TCC_Revisado_Entrega_2026.docx`](docs/Saudesh_TCC_Revisado_Entrega_2026.docx). Este README apresenta o projeto, o estado real desta versão, a organização dos componentes e as instruções verificadas de execução.
+A documentação acadêmica principal e os artefatos de apoio estão em [`docs/`](docs/), incluindo a monografia em [`docs/Documentacao SauDash PI.pdf`](docs/Documentacao%20SauDash%20PI.pdf). Este README apresenta o projeto, o estado real desta versão, a organização dos componentes e as instruções verificadas de execução.
 
 ## Identificação
 
@@ -41,7 +41,7 @@ Para endereçar esse cenário, o repositório organiza duas frentes complementar
 
 - **Problema ou necessidade:** A dispersão e a complexidade técnica das bases abertas da ANS, do IBGE e do Ministério da Saúde dificultam o acesso contextualizado às informações sobre operadoras, planos, abrangência geográfica e indicadores territoriais de saúde.
 - **Objetivo:** Desenvolver uma aplicação web e uma arquitetura de ingestão e persistência em PostgreSQL para organizar, integrar e visualizar informações territoriais de saúde suplementar e pública, apresentando sempre a fonte, o período de referência e eventuais ausências de dados sem preenchimento fictício.
-- **Pergunta ou hipótese:** Não aplicável como estudo experimental isolado; trata-se de desenvolvimento tecnológico aplicado documentado em [`docs/Saudesh_TCC_Revisado_Entrega_2026.docx`](docs/Saudesh_TCC_Revisado_Entrega_2026.docx).
+- **Pergunta ou hipótese:** Não aplicável como estudo experimental isolado; trata-se de desenvolvimento tecnológico aplicado documentado em [`docs/Documentacao SauDash PI.pdf`](docs/Documentacao%20SauDash%20PI.pdf).
 - **Como será avaliado:** Por meio da validação de esquema (`frontend/validate_schema.py`), testes de integração em PostgreSQL (`frontend/tests/test_backend.py`, `frontend/tests/test_public_data.py`), testes unitários da pipeline (`backend/pipeline/src/tests.py`), testes JavaScript (`frontend/tests/frontend.test.js`, `frontend/tests/motion.test.js`) e verificação funcional em navegador. Até esta versão, há registros documentados de execuções locais anteriores em [`frontend/CORRECOES.md`](frontend/CORRECOES.md) e [`frontend/DESIGN-ACESSIBILIDADE.md`](frontend/DESIGN-ACESSIBILIDADE.md) (33 testes PostgreSQL e 11 testes JS aprovados em 11/09/2026; a base atual conta com 31 funções Python em `frontend/tests/` + 23 funções em `backend/pipeline/src/tests.py` e 22 testes JS em `frontend/tests/`, sem novo relatório unificado de execução anexado após a consolidação, além de testes formais de carga e leitores de tela pendentes).
 
 ## Escopo e situação desta versão
@@ -76,7 +76,7 @@ O projeto adota **componentes separados** entre [`backend/`](backend/), [`fronte
 |---|---|---|
 | [`backend/`](backend/) | Engenharia de dados e futura API de usuário | Contém [`backend/pipeline/`](backend/pipeline/) (ETL Python ANS/IBGE → PostgreSQL no padrão DER v3, Docker, migrações e CloudFormation RDS). Ver [`backend/README.md`](backend/README.md) e [`backend/pipeline/README.md`](backend/pipeline/README.md). |
 | [`frontend/`](frontend/) | Aplicação web SaúDash (interface + API Flask + banco do app) | Contém `dashboard.html`, assets modulares em `static/`, API Flask em `frontend/backend/` e `api.py`, schema e migrações (`schema.sql`, `migrations/`), importadores (`fetch_real_data.py`, `import_ans_catalog.py`), seed (`seed.py`) e testes (`tests/`). Ver [`frontend/README.md`](frontend/README.md). |
-| [`docs/`](docs/) | Documentação acadêmica, modelagem e especificações | Contém a monografia (`Saudesh_TCC_Revisado_Entrega_2026.docx`), DER v3 (`miltonpiv3.drawio(1).png`), casos de uso (`casodeusomilton.drawio.jpeg`), dicionário De-Para (`Dicionarios_DePara_ETL.json`), `instrucoes.md`, `Fontes_Recomendadas.md` e `prompts/`. |
+| [`docs/`](docs/) | Documentação acadêmica, modelagem e especificações | Contém a monografia (`Documentacao SauDash PI.pdf`), DER v3 (`miltonpiv3.drawio(1).png`), casos de uso (`casodeusomilton.drawio.jpeg`), dicionário De-Para (`Dicionarios_DePara_ETL.json`), `instrucoes.md`, `Fontes_Recomendadas.md` e `prompts/`. |
 | [`.github/workflows/etl.yml`](.github/workflows/etl.yml) | Automação agendada da pipeline ETL | Executa testes unitários da pipeline e, quando configurado com `DATABASE_URL` e OIDC AWS, roda o orquestrador diariamente às 00:00 (UTC-3). |
 
 ### Estrutura resumida do repositório
@@ -125,7 +125,7 @@ frontend/
   static/
   tests/
 docs/
-  Saudesh_TCC_Revisado_Entrega_2026.docx
+  Documentacao SauDash PI.pdf
   Saudesh_TCC_Atualizado_2026.docx
   instrucoes.md
   Fontes_Recomendadas.md
@@ -145,11 +145,11 @@ docs/
 | Pipeline ETL ANS/IBGE (11 datasets, chunks, Docker, AWS RDS, CI) | Implementado no acervo ETL; consolidação com schema do app em andamento | [`backend/pipeline/src/`](backend/pipeline/src/), [`backend/pipeline/infra/`](backend/pipeline/infra/), [`.github/workflows/etl.yml`](.github/workflows/etl.yml), [`backend/pipeline/README.md`](backend/pipeline/README.md) |
 | API de usuário, histórico autenticado, feedback e recomendação | Não iniciado (rota `/api/historico` bloqueada com 403) | [`backend/README.md`](backend/README.md), [`frontend/backend/routes.py`](frontend/backend/routes.py) |
 | Testes automatizados e validação | Definidos em código; execuções anteriores documentadas em 09/2026 | [`frontend/tests/`](frontend/tests/), [`frontend/validate_schema.py`](frontend/validate_schema.py), [`backend/pipeline/src/tests.py`](backend/pipeline/src/tests.py), [`frontend/CORRECOES.md`](frontend/CORRECOES.md) |
-| Documentação acadêmica, requisitos e modelagem | Concluído para entrega acadêmica (revisão 11/2026) | [`docs/Saudesh_TCC_Revisado_Entrega_2026.docx`](docs/Saudesh_TCC_Revisado_Entrega_2026.docx), [`docs/miltonpiv3.drawio(1).png`](docs/miltonpiv3.drawio(1).png), [`docs/casodeusomilton.drawio.jpeg`](docs/casodeusomilton.drawio.jpeg) |
+| Documentação acadêmica, requisitos e modelagem | Concluído para entrega acadêmica (revisão 11/2026) | [`docs/Documentacao SauDash PI.pdf`](docs/Documentacao%20SauDash%20PI.pdf), [`docs/miltonpiv3.drawio(1).png`](docs/miltonpiv3.drawio(1).png), [`docs/casodeusomilton.drawio.jpeg`](docs/casodeusomilton.drawio.jpeg) |
 
 ## Rastreabilidade do projeto
 
-A tabela abaixo sintetiza os principais vínculos documentados em [`docs/Saudesh_TCC_Revisado_Entrega_2026.docx`](docs/Saudesh_TCC_Revisado_Entrega_2026.docx) entre necessidades, requisitos, modelagem, implementação e evidências:
+A tabela abaixo sintetiza os principais vínculos documentados em [`docs/Documentacao SauDash PI.pdf`](docs/Documentacao%20SauDash%20PI.pdf) entre necessidades, requisitos, modelagem, implementação e evidências:
 
 | Necessidade / objetivo | Requisito(s) | Modelo / caso de uso | Implementação | Validação / evidência | Estado |
 |---|---|---|---|---|---|
