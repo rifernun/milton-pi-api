@@ -2,7 +2,7 @@
 
 Este repositório reúne o código-fonte, os scripts de engenharia de dados, as definições de banco de dados e a documentação do projeto **SaúDash** (também referenciado no repositório como **Milton PI**), uma solução web voltada à organização, integração e visualização territorial de dados públicos de saúde suplementar e saúde pública no Brasil.
 
-A documentação acadêmica principal e os artefatos de apoio estão em [`docs/`](docs/), incluindo a monografia em [`docs/Documentacao SauDash PI.pdf`](docs/Documentacao%20SauDash%20PI.pdf). Este README apresenta o projeto, o estado real desta versão, a organização dos componentes e as instruções verificadas de execução.
+A documentação acadêmica principal e os artefatos de apoio estão em [`docs/`](docs/), incluindo a monografia em [`docs/Saudash - DOC FINAL.docx`](docs/Documentacao%20SauDash%20PI.pdf). Este README apresenta o projeto, o estado real desta versão, a organização dos componentes e as instruções verificadas de execução.
 
 ## Identificação
 
